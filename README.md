@@ -2,6 +2,8 @@
 
 Unofficial Nintendo Switch homebrew compatibility layer / loader for **Phigros Global 4.1.0.1, Android ARM64 (version code 162)**.
 
+**Want to play?** Follow the [step-by-step installation instructions](INSTRUCTIONS.md) to extract your game files and install the port on your Switch.
+
 Based on [6eone6/phigros_nx_cn](https://github.com/6eone6/phigros_nx_cn), which continues [ChanseyIsTheBest/phigros_nx](https://github.com/ChanseyIsTheBest/phigros_nx). This project is not affiliated with or endorsed by Pigeon Games.
 
 ## Status
