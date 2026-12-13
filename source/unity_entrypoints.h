@@ -1,21 +1,7 @@
-/* unity_entrypoints_phigros.h -- UnityPlayer native methods recovered from
- * libunity.so's JNI_OnLoad  (PHIGROS, Unity 2022.3.62f2, source revision
- * 7670c08855a9, arm64 / IL2CPP, BuildID xxHash 80afbcbeffe6459a).
- *
- * Auto-extracted from THIS build's libunity.so by walking the
- * R_AARCH64_RELATIVE relocation map for JNINativeMethod{name,sig,fnPtr}
- * triples (30,031 relocs -> 52 native methods in 8 tables). The 29-method
- * table at 0x126cbb0 is the UnityPlayer drive surface listed below.
- *
- * VERSION NOTE -- THIS IS THE GOOD CASE.
- * The loader-core lineage (Zookeeper DX) was built against Unity 2022.3.62f2.
- * This engine IS 2022.3.62f2, same source revision. There is NO version gap,
- * unlike the Fruit Ninja port (2022.3.0f1, 62 patch releases earlier). Every
- * OFF_* the core references is present here except two, both handled below.
- *
- * IMPORTANT: these are LINK-TIME addresses for THIS EXACT libunity.so. If the
- * game updates, re-run tools/entrypoints_phigros.py libunity.so.
- * Runtime address = unity_mod.load_virtbase + offset (the .so links at base 0).
+/* Global Phigros 4.1.0.1, Unity 2022.3.62f2 (7670c08855a9).
+ * Recovered from this libunity.so: GNU Build ID 2a941de0878f2358.
+ * JNI methods come from relocated registration triples; JNI_OnLoad is exported.
+ * Verify with tools/verify_global_4_1_0_1.py before changing these addresses.
  */
 #ifndef UNITY_ENTRYPOINTS_H
 #define UNITY_ENTRYPOINTS_H
@@ -24,40 +10,40 @@
 #include "so_util.h"
 
 /* ---- JNI_OnLoad (from .dynsym, not the reloc walk) ---------------------- */
-#define OFF_JNI_OnLoad                    0x74f9d0 /* (JavaVM*,reserved)->jint */
+#define OFF_JNI_OnLoad                    0x7575d8 /* (JavaVM*,reserved)->jint */
 
 /* ---- drive-critical ----------------------------------------------------- */
-#define OFF_initJni                       0x74ebcc /* (env,thiz,Context)                  */
-#define OFF_nativeRecreateGfxState        0x74ee00 /* (env,thiz,int,Surface)  set surface */
-#define OFF_nativeSendSurfaceChangedEvent 0x74ee68 /* (env,thiz)                          */
-#define OFF_nativeRender                  0x74eec0 /* (env,thiz)->Z  per-frame; false=stop*/
-#define OFF_nativeInjectEvent             0x74ef20 /* (env,thiz,InputEvent,int)->Z  INPUT  */
-#define OFF_nativePause                   0x74ec68 /* (env,thiz)->Z                       */
-#define OFF_nativeResume                  0x74eccc /* (env,thiz)                          */
-#define OFF_nativeFocusChanged            0x74edac /* (env,thiz,Z)                        */
-#define OFF_nativeDone                    0x74ebd8 /* (env,thiz)->Z  shutdown             */
-#define OFF_nativeApplicationUnload       0x74ed5c /* (env,thiz)                          */
-#define OFF_nativeLowMemory               0x74ed14 /* (env,thiz)                          */
-#define OFF_nativeOrientationChanged      0x74f918 /* (env,thiz,int,int)                  */
+#define OFF_initJni                       0x7567d4 /* (env,thiz,Context)                  */
+#define OFF_nativeRecreateGfxState        0x756a08 /* (env,thiz,int,Surface)  set surface */
+#define OFF_nativeSendSurfaceChangedEvent 0x756a70 /* (env,thiz)                          */
+#define OFF_nativeRender                  0x756ac8 /* (env,thiz)->Z  per-frame; false=stop*/
+#define OFF_nativeInjectEvent             0x756b28 /* (env,thiz,InputEvent,int)->Z  INPUT  */
+#define OFF_nativePause                   0x756870 /* (env,thiz)->Z                       */
+#define OFF_nativeResume                  0x7568d4 /* (env,thiz)                          */
+#define OFF_nativeFocusChanged            0x7569b4 /* (env,thiz,Z)                        */
+#define OFF_nativeDone                    0x7567e0 /* (env,thiz)->Z  shutdown             */
+#define OFF_nativeApplicationUnload       0x756964 /* (env,thiz)                          */
+#define OFF_nativeLowMemory               0x75691c /* (env,thiz)                          */
+#define OFF_nativeOrientationChanged      0x757520 /* (env,thiz,int,int)                  */
 
 /* ---- messaging / misc --------------------------------------------------- */
-#define OFF_nativeUnitySendMessage        0x74f52c /* (env,thiz,String,String,byte[])     */
-#define OFF_nativeMuteMasterAudio         0x74f73c /* (env,thiz,Z)                        */
-#define OFF_nativeGetNoWindowMode         0x74f978 /* (env,thiz)->Z                       */
-#define OFF_nativeIsAutorotationOn        0x74f6dc /* (env,thiz)->Z                       */
-#define OFF_nativeSetLaunchURL            0x74f798 /* (env,thiz,String)                   */
-#define OFF_nativeHidePreservedContent    0x74f8d0 /* PRESENT in 62f2 (absent in FN's 0f1)*/
+#define OFF_nativeUnitySendMessage        0x757134 /* (env,thiz,String,String,byte[])     */
+#define OFF_nativeMuteMasterAudio         0x757344 /* (env,thiz,Z)                        */
+#define OFF_nativeGetNoWindowMode         0x757580 /* (env,thiz)->Z                       */
+#define OFF_nativeIsAutorotationOn        0x7572e4 /* (env,thiz)->Z                       */
+#define OFF_nativeSetLaunchURL            0x7573a0 /* (env,thiz,String)                   */
+#define OFF_nativeHidePreservedContent    0x7574d8 /* PRESENT in 62f2 (absent in FN's 0f1)*/
 
 /* ---- soft keyboard (all 8 present) -------------------------------------- */
-#define OFF_nativeSetInputArea                0x74f214
-#define OFF_nativeSetKeyboardIsVisible        0x74f294
-#define OFF_nativeSetInputString              0x74f2ec
-#define OFF_nativeSetInputSelection           0x74f38c
-#define OFF_nativeSoftInputClosed             0x74f4dc
-#define OFF_nativeSoftInputCanceled           0x74f3f4
-#define OFF_nativeSoftInputLostFocus          0x74f444
-#define OFF_nativeReportKeyboardConfigChanged 0x74f494
-#define OFF_nativeGetSoftInputType            0x7249f0 /* table @0x126c998          */
+#define OFF_nativeSetInputArea                0x756e1c
+#define OFF_nativeSetKeyboardIsVisible        0x756e9c
+#define OFF_nativeSetInputString              0x756ef4
+#define OFF_nativeSetInputSelection           0x756f94
+#define OFF_nativeSoftInputClosed             0x7570e4
+#define OFF_nativeSoftInputCanceled           0x756ffc
+#define OFF_nativeSoftInputLostFocus          0x75704c
+#define OFF_nativeReportKeyboardConfigChanged 0x75709c
+#define OFF_nativeGetSoftInputType            0x72c5f8 /* table @0x126c998          */
 
 /* ---- aliases / absent --------------------------------------------------- */
 /* The core calls nativeSendSurfaceChanged; this build only has the *Event
@@ -99,22 +85,22 @@ typedef void     (*fn_orient)(void*,void*,int32_t,int32_t);
  * =========================================================================== */
 
 /* ---- Swappy frame pacing (registered; we force-disable, see patch header) */
-#define OFF_nOnChoreographer              0xc8d5d4
-#define OFF_nOnRefreshPeriodChanged       0xc8f8d4
-#define OFF_nSetSupportedRefreshPeriods   0xc8f6f4
+#define OFF_nOnChoreographer              0xded87c
+#define OFF_nOnRefreshPeriodChanged       0xdefb7c
+#define OFF_nSetSupportedRefreshPeriods   0xdef99c
 
 /* ---- AndroidJavaProxy bridge (table @0x11e3800) -------------------------
  * TapTap SDK C# code registers AndroidJavaProxy callbacks. With no JVM these
  * are never driven, but jni_fake must not fault if libil2cpp reaches them.  */
-#define OFF_nativeProxyInvoke             0x3ee6a0
-#define OFF_nativeProxyFinalize           0x3ee7d4
-#define OFF_nativeProxyLogJNIInvokeException 0x3ee81c
-#define OFF_nativeProxyJNIFreeGCHandle    0x3ee898
+#define OFF_nativeProxyInvoke             0x45cc20
+#define OFF_nativeProxyFinalize           0x45cd54
+#define OFF_nativeProxyLogJNIInvokeException 0x45cd9c
+#define OFF_nativeProxyJNIFreeGCHandle    0x45ce18
 
 /* ---- FMOD java bridge (table @0x11ef990) -- not driven; OpenSL shim used  */
-#define OFF_fmodGetInfo                   0xe87d90
-#define OFF_fmodProcess                   0xe87e58
-#define OFF_fmodProcessMicData            0xe87ee4
+#define OFF_fmodGetInfo                   0xfe8414
+#define OFF_fmodProcess                   0xfe84dc
+#define OFF_fmodProcessMicData            0xfe8568
 
 /* ---- FYI: registered but never invoked by this port ----------------------
  *   ARCore        initializeARCore/pauseARCore/resumeARCore  @0x11e3178

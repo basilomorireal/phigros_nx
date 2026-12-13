@@ -1,6 +1,9 @@
 /* nx_patch_phigros.h -- in-memory libunity.so / libil2cpp.so patch table for
- * PHIGROS CN 4.0.0 (Unity 2022.3.62f2 / rev 7670c08855a9, arm64, IL2CPP).
- * Game libunity.so BuildID xxHash ba334a02d34169a0.
+ * PHIGROS GLOBAL 4.1.0.1 (Unity 2022.3.62f2 / rev 7670c08855a9, arm64, IL2CPP).
+ * libunity.so GNU Build ID 2a941de0878f2358.
+ * Current derivation and verification: docs/global-4.1.0.1-porting.md.
+ * Historical narrative below describes the upstream derivation; current
+ * addresses are checked against the supplied 4.1.0.1 binaries by tools/verify_global_4_1_0_1.py.
  *
  * ===========================================================================
  * DERIVED FOR THIS GAME  (see PORTING_PHIGROS.md)
@@ -75,29 +78,29 @@ typedef struct { uint32_t off, from, to; } NxPatchWord;
 
 /* '=' byte-identical to the symbolized reference; '#' raw-scan (folded ICF). */
 static const NxPatchWord PHI_PATCH_WORDS[] = {
-  /*  0 # */ { 0x4c0c7c, 0xd35cfc28, 0xd35afc28 },  /* TLSAllocator<N>::ThreadInitialize (folded)   lsr  #28->#26        */
-  /*  1 # */ { 0x4c0c80, 0x52a20009, 0x52a08009 },  /* TLSAllocator<N>::ThreadInitialize (folded)   movz 0x1000->0x0400  */
-  /*  2 = */ { 0x4c03d8, 0x12be0009, 0x12bf8009 },  /* LocalLowLevelAllocator::ReserveMemoryBlock   MOVN gran-1  <<< R2 */
-  /*  3 = */ { 0x4c03e0, 0x92648d36, 0x92669536 },  /* LocalLowLevelAllocator::ReserveMemoryBlock   and  ~(gran-1)       */
-  /*  4 = */ { 0x4c26d8, 0x52a20009, 0x52a08009 },  /* BucketAllocator::BucketAllocator             movz 0x1000->0x0400  */
-  /*  5 = */ { 0x4c49a8, 0xd35cfd29, 0xd35afd29 },  /* DynamicHeapAllocator::DynamicHeapAllocator   lsr  #28->#26        */
-  /*  6 = */ { 0x4c49ac, 0x52a2000a, 0x52a0800a },  /* DynamicHeapAllocator::DynamicHeapAllocator   movz 0x1000->0x0400  */
-  /*  7 = */ { 0x4c4e54, 0x12be000a, 0x12bf800a },  /* DynamicHeapAllocator::RequestLargeAllocMem   MOVN gran-1  <<< R2 */
-  /*  8 = */ { 0x4c4e5c, 0x92648d36, 0x92669536 },  /* DynamicHeapAllocator::RequestLargeAllocMem   and  ~(gran-1)       */
-  /*  9 = */ { 0x4c6e5c, 0xd35cdc33, 0xd35ad433 },  /* VirtualAllocator::MarkMemoryBlocks           ubfx immr 28->26     */
-  /* 10 = */ { 0x4c6e60, 0xd35cfd15, 0xd35afd15 },  /* VirtualAllocator::MarkMemoryBlocks           lsr  #28->#26        */
-  /* 11 = */ { 0x4c6ef0, 0x52a20008, 0x52a08008 },  /* VirtualAllocator::ReserveMemoryBlock         movz 0x1000->0x0400  */
-  /* 12 = */ { 0x4c722c, 0xd35cfc28, 0xd35afc28 },  /* VirtualAllocator::GetMemoryBlockFromPointer  lsr  #28->#26        */
-  /* 13 = */ { 0x4c723c, 0x92646c28, 0x92667428 },  /* VirtualAllocator::GetMemoryBlockFromPointer  and 48-bit mask <<<R4 */
-  /* 14 = */ { 0x4c7244, 0xd35c9c2a, 0xd35a942a },  /* VirtualAllocator::GetMemoryBlockFromPointer  ubfx immr 28->26     */
-  /* 15 = */ { 0x4c725c, 0xd35cdc29, 0xd35ad429 },  /* VirtualAllocator::GetMemoryBlockFromPointer  ubfx immr 28->26     */
-  /* 16 = */ { 0x4c7260, 0xf2a2000b, 0xf2a0800b },  /* VirtualAllocator::GetMemoryBlockFromPointer  movk 0x1000->0x0400  */
-  /* 17 = */ { 0x4c72a0, 0xcb0a7108, 0xcb0a6908 },  /* VirtualAllocator::GetMemoryBlockFromPointer  sub  lsl#28->lsl#26  */
-  /* 18 = */ { 0x4c7258, 0xb25c6feb, 0xb25e77eb },  /* VirtualAllocator::GetMemoryBlockFromPointer  -256*gran     <<<R5 */
-  /* 19 = */ { 0x4c72b8, 0xd368fc28, 0xd366fc28 },  /* VirtualAllocator::GetBlockInfoFromPointer    L1 >>40->38   <<<R5 */
-  /* 20 = */ { 0x4c72c8, 0xd35c9c29, 0xd35a9429 },  /* VirtualAllocator::GetBlockInfoFromPointer    ubfx immr 28->26     */
-  /* 21 = */ { 0x4c8f7c, 0xd368fc28, 0xd366fc28 },  /* MemoryManager::GetAllocatorContainingPtr     L1 >>40->38   <<<R5 */
-  /* 22 = */ { 0x4c8f94, 0xd35c9e89, 0xd35a9689 },  /* MemoryManager::GetAllocatorContainingPtr     ubfx immr 28->26     */
+  /*  0 # */ { 0x4c7c30, 0xd35cfc28, 0xd35afc28 },  /* TLSAllocator<N>::ThreadInitialize (folded)   lsr  #28->#26        */
+  /*  1 # */ { 0x4c7c34, 0x52a20009, 0x52a08009 },  /* TLSAllocator<N>::ThreadInitialize (folded)   movz 0x1000->0x0400  */
+  /*  2 = */ { 0x4c738c, 0x12be0009, 0x12bf8009 },  /* LocalLowLevelAllocator::ReserveMemoryBlock   MOVN gran-1  <<< R2 */
+  /*  3 = */ { 0x4c7394, 0x92648d36, 0x92669536 },  /* LocalLowLevelAllocator::ReserveMemoryBlock   and  ~(gran-1)       */
+  /*  4 = */ { 0x4c968c, 0x52a20009, 0x52a08009 },  /* BucketAllocator::BucketAllocator             movz 0x1000->0x0400  */
+  /*  5 = */ { 0x4cb95c, 0xd35cfd29, 0xd35afd29 },  /* DynamicHeapAllocator::DynamicHeapAllocator   lsr  #28->#26        */
+  /*  6 = */ { 0x4cb960, 0x52a2000a, 0x52a0800a },  /* DynamicHeapAllocator::DynamicHeapAllocator   movz 0x1000->0x0400  */
+  /*  7 = */ { 0x4cbe08, 0x12be000a, 0x12bf800a },  /* DynamicHeapAllocator::RequestLargeAllocMem   MOVN gran-1  <<< R2 */
+  /*  8 = */ { 0x4cbe10, 0x92648d36, 0x92669536 },  /* DynamicHeapAllocator::RequestLargeAllocMem   and  ~(gran-1)       */
+  /*  9 = */ { 0x4cde10, 0xd35cdc33, 0xd35ad433 },  /* VirtualAllocator::MarkMemoryBlocks           ubfx immr 28->26     */
+  /* 10 = */ { 0x4cde14, 0xd35cfd15, 0xd35afd15 },  /* VirtualAllocator::MarkMemoryBlocks           lsr  #28->#26        */
+  /* 11 = */ { 0x4cdea4, 0x52a20008, 0x52a08008 },  /* VirtualAllocator::ReserveMemoryBlock         movz 0x1000->0x0400  */
+  /* 12 = */ { 0x4ce1e0, 0xd35cfc28, 0xd35afc28 },  /* VirtualAllocator::GetMemoryBlockFromPointer  lsr  #28->#26        */
+  /* 13 = */ { 0x4ce1f0, 0x92646c28, 0x92667428 },  /* VirtualAllocator::GetMemoryBlockFromPointer  and 48-bit mask <<<R4 */
+  /* 14 = */ { 0x4ce1f8, 0xd35c9c2a, 0xd35a942a },  /* VirtualAllocator::GetMemoryBlockFromPointer  ubfx immr 28->26     */
+  /* 15 = */ { 0x4ce210, 0xd35cdc29, 0xd35ad429 },  /* VirtualAllocator::GetMemoryBlockFromPointer  ubfx immr 28->26     */
+  /* 16 = */ { 0x4ce214, 0xf2a2000b, 0xf2a0800b },  /* VirtualAllocator::GetMemoryBlockFromPointer  movk 0x1000->0x0400  */
+  /* 17 = */ { 0x4ce254, 0xcb0a7108, 0xcb0a6908 },  /* VirtualAllocator::GetMemoryBlockFromPointer  sub  lsl#28->lsl#26  */
+  /* 18 = */ { 0x4ce20c, 0xb25c6feb, 0xb25e77eb },  /* VirtualAllocator::GetMemoryBlockFromPointer  -256*gran     <<<R5 */
+  /* 19 = */ { 0x4ce26c, 0xd368fc28, 0xd366fc28 },  /* VirtualAllocator::GetBlockInfoFromPointer    L1 >>40->38   <<<R5 */
+  /* 20 = */ { 0x4ce27c, 0xd35c9c29, 0xd35a9429 },  /* VirtualAllocator::GetBlockInfoFromPointer    ubfx immr 28->26     */
+  /* 21 = */ { 0x4cff30, 0xd368fc28, 0xd366fc28 },  /* MemoryManager::GetAllocatorContainingPtr     L1 >>40->38   <<<R5 */
+  /* 22 = */ { 0x4cff48, 0xd35c9e89, 0xd35a9689 },  /* MemoryManager::GetAllocatorContainingPtr     ubfx immr 28->26     */
 };
 #define PHI_PATCH_WORDS_N ((int)(sizeof(PHI_PATCH_WORDS)/sizeof(PHI_PATCH_WORDS[0])))
 
@@ -176,10 +179,15 @@ static const NxPatchWord PHI_BRANCH_FORCES[] = { { 0, 0, 0 } };  /* placeholder 
  * Structurally identical to PvZ's +0x3c09c18/+0x3c0abe8 and Fruit Ninja's
  * +0x34f1e80/+0x34f2730 pairs; the VALUES are ours.
  */
-#define PHI_IL2CPP_VM_GLOBAL      0x4438ea0  /* g_javavm            (.bss) */
-#define PHI_IL2CPP_HANDLER_SLOT   0x4439aa0  /* g_jni_handler_fnptr (.bss) */
-#define PHI_IL2CPP_HANDLER_FN     0x1b7c268  /* value stored into the slot */
+#define PHI_IL2CPP_VM_GLOBAL      0x4487860u  /* g_javavm            (.bss) */
+#define PHI_IL2CPP_HANDLER_SLOT   0x44877e0u  /* g_jni_handler_fnptr (.bss) */
+#define PHI_IL2CPP_HANDLER_FN     0x1b7efbcu  /* value stored into the slot */
 #define PHI_HAVE_IL2CPP_VM        1
+
+/* Global 4.1.0.1 UnityEngine.Application.get_streamingAssetsPath wrapper. */
+#define PHI_STREAMING_ASSETS_GETTER 0x3c1db24u
+#define PHI_BUNDLE_OPTIONS_FAILURE 0x1d2c530u
+#define PHI_BUNDLE_OPTIONS_TYPE    0x4272768u
 
 /* ===========================================================================
  * 3. Swappy frame-pacing gate  -- DERIVED, HIGH confidence
@@ -206,12 +214,8 @@ static const NxPatchWord PHI_BRANCH_FORCES[] = { { 0, 0, 0 } };  /* placeholder 
  * 0xA9BF4FFE. Returning "pacing not active" is how the Zookeeper base already
  * boots -- it never enables Swappy.
  */
-#define PHI_PACING_GETTER     0x72594c   /* Swappy::IsEnabledAndActive() */
+#define PHI_PACING_GETTER     0x72d554u   /* Swappy::IsEnabledAndActive() */
 
-/* UI-only language override for Phigros CN 3.19.5. */
-#define PHI_SYSTEM_LANGUAGE_GETTER  0x400cd8u /* CN 4.0.0: Application.systemLanguage thunk */
-#define PHI_SYSTEM_LANGUAGE_ORIG    0x140d06f1u
-#define PHI_SYSTEM_LANGUAGE_ZHCN    40
 
 /* ===========================================================================
  * 4. Boehm GC stop-the-world bridge  -- DERIVED, HIGH confidence
@@ -260,18 +264,13 @@ static const NxPatchWord PHI_BRANCH_FORCES[] = { { 0, 0, 0 } };  /* placeholder 
  * in debug.log -- these have gone stale (game updated?). Re-run
  * tools/derive_gc_bridge.py.
  */
-#define GC_RETRY_SIGNALS_OFF_PHI 0x44263b0 /* .data GC_retry_signals           */
-#define GC_START_ACK_OFF_PHI     0x44263b0 /* alias of GC_RETRY_SIGNALS        */
-#define GC_SUSPEND_SIG_OFF_PHI   0x44263b4 /* .data GC_suspend_all signal      */
-#define GC_RESTART_SIG_OFF_PHI   0x44263b8 /* .data GC_start_world signal      */
-#define GC_ACK_SEM_OFF_PHI       0x464cbd8 /* .bss GC_suspend_ack_sem          */
-#define GC_STOP_COUNT_OFF_PHI    0x464cbc8 /* .bss GC_stop_count (ldar)        */
-#define GC_RESTART_SEM_OFF_PHI   0x464cbe8 /* .bss handler waits here -- INFERRED
-                                            * by layout (ack + 0x10, the same
-                                            * delta Fruit Ninja has). Not
-                                            * independently confirmed; used
-                                            * only by the handler path.        */
-#define GC_THREADS_OFF_PHI       0x464cbf8 /* .bss GC_threads[]                */
+#define GC_RETRY_SIGNALS_OFF_PHI 0x4475178u /* .data GC_retry_signals           */
+#define GC_START_ACK_OFF_PHI     0x4475178u /* alias of GC_RETRY_SIGNALS        */
+#define GC_SUSPEND_SIG_OFF_PHI   0x447517cu /* .data GC_suspend_all signal      */
+#define GC_RESTART_SIG_OFF_PHI   0x4475180u /* .data GC_start_world signal      */
+#define GC_ACK_SEM_OFF_PHI       0x469bc90u /* .bss GC_suspend_ack_sem          */
+#define GC_STOP_COUNT_OFF_PHI    0x469bc80u /* .bss GC_stop_count (ldar)        */
+#define GC_THREADS_OFF_PHI       0x469bcb0u /* .bss GC_threads[]                */
 /* GC_thread field offsets, read directly off the walk above. Same layout as
  * Fruit Ninja / acpc: next +0x00, id +0x08, last_stop_count +0x10,
  * stack_ptr +0x18, flags bytes at +0x20/+0x21. */
@@ -403,7 +402,7 @@ static const uint32_t PHI_LIVENESS_PROLOGUE[4] = { 0u, 0u, 0u, 0u };
  * NativeAudio, which drives our OpenSL shim directly. That split is exactly the
  * reported symptom: "all sound effects are perfect but no music plays". */
 #define PHI_HAVE_FMOD_OPENSL        1
-#define PHI_FMOD_OUTPUT_SITE        0x8531d8u /* CN 4.0.0 AudioManager::InitNormal -> FMOD::System::setOutput */
+#define PHI_FMOD_OUTPUT_SITE        0x85adacu /* CN 4.0.0 AudioManager::InitNormal -> FMOD::System::setOutput */
 #define PHI_FMOD_WORDS_NUM          0
 static const NxPatchWord PHI_FMOD_WORDS[] = { { 0, 0, 0 } };  /* placeholder */
 #define PHI_HAVE_FMOD_BUFFER_BYPASS 0

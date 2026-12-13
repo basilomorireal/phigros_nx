@@ -788,7 +788,12 @@ int open_fake(const char *path, int flags, ...) {
     const char *rel = nx_pack_relpath(path);
     if (rel) {
       int pfd = asset_pack_open_path(rel);
-      if (pfd >= 0) { fdpath_set(pfd, path); return pfd; }
+      if (pfd >= 0) {
+        static unsigned bundle_opens;
+        if (strstr(rel, ".bundle") && bundle_opens++ < 16)
+          debugLogNote("[assets] bundle pack open: %s -> fd=%d\n", rel, pfd);
+        fdpath_set(pfd, path); return pfd;
+      }
     }
   }
 #endif
@@ -877,6 +882,10 @@ int stat_fake(const char *path, struct bionic_stat *st) {
     if (rel) {
       uint64_t sz = 0, ino = 0; int isdir = 0;
       if (asset_pack_stat_path_info(rel, &sz, &ino, &isdir)) {
+        static unsigned bundle_stats;
+        if (strstr(rel, ".bundle") && bundle_stats++ < 16)
+          debugLogNote("[assets] bundle pack stat: %s size=%llu dir=%d\n",
+                       rel, (unsigned long long)sz, isdir);
         if (st) { memset(st, 0, sizeof *st);
           st->st_size = (long long)sz; st->st_ino = ino;
           st->st_mode = isdir ? 0040755 : 0100644;
@@ -1392,6 +1401,8 @@ static void *oc_alloc_locked(size_t len, size_t *got) {
  * precisely the ABBA deadlock round 32 removed. */
 static volatile int    oc_fail_kind;          /* 0 none, 1 pool dry, 2 map fail */
 static volatile size_t oc_fail_need, oc_fail_live, oc_fail_pool;
+static volatile Result oc_fail_result;
+static volatile uintptr_t oc_fail_source, oc_fail_destination;
 static volatile int    oc_note_pending;       /* 16 MB commit milestone         */
 static volatile size_t oc_note_live, oc_note_bump, oc_note_pool, oc_note_free;
 
@@ -1413,8 +1424,9 @@ static void oc_report_fail_unlocked(void) {
                  oc_fail_need, oc_fail_live, oc_fail_pool);
   else
     debugLogNote("[oc] svcMapMemory FAILED backing %zu pages "
-                 "(live %zu MB of %zu MB pool)\n",
-                 oc_fail_need, oc_fail_live, oc_fail_pool);
+                 "(live %zu MB of %zu MB pool) rc=0x%08x src=%p dst=%p\n",
+                 oc_fail_need, oc_fail_live, oc_fail_pool, oc_fail_result,
+                 (void *)oc_fail_source, (void *)oc_fail_destination);
 }
 
 /* Returns 1 if every requested page is now backed, 0 if the pool ran dry.
@@ -1470,6 +1482,8 @@ static int oc_commit_locked(void *addr, size_t len) {
     Result rc = svcMapMemory(dst, src, (u64)run * MMAP_PAGE);
     if (R_FAILED(rc)) {
       oc_fail_kind = 2; oc_fail_need = run;
+      oc_fail_result = rc;
+      oc_fail_source = (uintptr_t)src; oc_fail_destination = (uintptr_t)dst;
       oc_fail_live = (oc_live_pages * MMAP_PAGE) >> 20;
       oc_fail_pool = (oc_pool_pages * MMAP_PAGE) >> 20;
       if (srcpg != (uint32_t)oc_pool_bump) {   /* give the recycled page back */
@@ -1849,17 +1863,9 @@ void *mmap_fake(void *addr, size_t length, int prot, int flags, int fd, long off
       if (prot != BIONIC_PROT_NONE) oc_ok = oc_commit_locked(addr, length);
       else                          oc_decommit_locked(addr, length);  /* recycle */
       mutexUnlock(&g_mmap_lock);
-      /* REVERTED (round 105). Returning ENOMEM here looked more correct -- a
-       * partly-backed range is not really a successful mapping -- but it broke
-       * boot: oc_commit_locked() gives up MID-LOOP, so one failed run failed the
-       * whole request even though most of the range was already backed. Unity
-       * then fed the failure into tlsf_add_pool, which rejected the size
-       * ("Memory size must be between 0x28 and 0x100000000 bytes") and crashed
-       * writing to NULL in libunity+0x4b0c28.
-       * Tolerating a partial commit is what shipped for 100 rounds and boots, so
-       * keep it and just say so. */
-      (void)oc_ok;
       oc_report_fail_unlocked();          /* safe here: g_mmap_lock is released */
+      /* A partial commit must not reach the memset or be advertised as usable. */
+      if (!oc_ok) { errno = ENOMEM; return (void *)-1; }
       if (prot != BIONIC_PROT_NONE)
         memset(addr, 0, length);          /* FIXED anon: whole range reads zero */
       if (fixed_n < 3)
@@ -2044,10 +2050,8 @@ int mprotect_fake(void *addr, size_t len, int prot) {
       if (prot == BIONIC_PROT_NONE) oc_decommit_locked(addr, len);   /* recycle */
       else                          oc_ok = oc_commit_locked(addr, len);
       mutexUnlock(&g_mmap_lock);
-      /* REVERTED with the mmap path above: failing the whole mprotect on a
-       * partial commit is what stopped the game booting. Report and continue. */
-      (void)oc_ok;
       oc_report_fail_unlocked();          /* safe here: g_mmap_lock is released */
+      if (!oc_ok) { errno = ENOMEM; return -1; }
     }
     return 0;
   }
@@ -3093,17 +3097,19 @@ static int nx_addr_readable_shim(uintptr_t a, size_t n) {
 static void (*g_real_cxa_throw)(void *, void *, void (*)(void *)) = NULL;
 static unsigned g_throw_n = 0;
 
-__attribute__((noreturn))
-void nx_cxa_throw(void *ex, void *tinfo, void (*dtor)(void *)) {
+__attribute__((used, noinline))
+static uintptr_t nx_log_cxa_throw(void *ex, uintptr_t stack, uintptr_t caller) {
   g_throw_n++;
   /* Rate-limited and deduped by type name: a throw storm must not turn into an
    * SD-write storm. NO allocation and no locks here beyond debugPrintf's -- we
    * are on the throwing thread with a live exception in flight. */
   if (ex) {
     const char *name = NULL;
+    uintptr_t managed = 0;
     if (nx_addr_readable_shim((uintptr_t)ex, 8)) {
       const void *mex = *(void *const *)ex;                 /* Il2CppException* */
       if (mex && nx_addr_readable_shim((uintptr_t)mex, 8)) {
+        managed = (uintptr_t)mex;
         const uintptr_t klass = (*(const uintptr_t *)mex) & ~(uintptr_t)1;
         if (klass && nx_addr_readable_shim(klass, 0x20)) {
           const char *n = *(const char *const *)(klass + 0x10);
@@ -3111,14 +3117,61 @@ void nx_cxa_throw(void *ex, void *tinfo, void (*dtor)(void *)) {
         }
       }
     }
-    static const char *seen[24]; static int nseen = 0;
-    int dup = 0;
+    static const char *seen[24]; static unsigned seen_count[24]; static int nseen = 0;
+    int match = -1;
     for (int i = 0; i < nseen; i++)
-      if (seen[i] == name || (seen[i] && name && !strcmp(seen[i], name))) { dup = 1; break; }
-    if (!dup && nseen < 24) {
-      seen[nseen++] = name;
-      debugPrintf("[throw] managed exception #%u: %s\n",
+      if (seen[i] == name || (seen[i] && name && !strcmp(seen[i], name))) { match = i; break; }
+    if (match < 0 && nseen < 24) { match = nseen++; seen[match] = name; }
+    if (match >= 0 && seen_count[match]++ < 4) {
+      debugLogNote("[throw] managed exception #%u: %s\n",
                   g_throw_n, name ? name : "(type unreadable)");
+      so_module *origin = so_find_module_by_addr((void *)caller);
+      if (origin)
+        debugLogNote("[throw] caller %s+0x%lx\n", origin->name,
+                     (unsigned long)(caller - (uintptr_t)origin->load_virtbase));
+      /* Reuse the watchdog's call-instruction filter; these are candidates, not an unwind. */
+      unsigned printed = 0;
+      for (size_t offset = 0; offset < 0x400 && printed < 12; offset += 8) {
+        if (!nx_addr_readable_shim(stack + offset, 8)) break;
+        uintptr_t pc = *(const uintptr_t *)(stack + offset);
+        so_module *module = so_find_module_by_addr((void *)pc);
+        if (!module || (pc & 3) || pc < 4 || !nx_addr_readable_shim(pc - 4, 4)) continue;
+        uint32_t instruction = *(const uint32_t *)(pc - 4);
+        if ((instruction & 0xfc000000u) != 0x94000000u &&
+            (instruction & 0xfffffc1fu) != 0xd63f0000u) continue;
+        debugLogNote("[throw] stack candidate +0x%zx %s+0x%lx\n", offset,
+                     module->name, (unsigned long)(pc - (uintptr_t)module->load_virtbase));
+        printed++;
+      }
+      /* Offsets verified against this build's System.Exception metadata. */
+      if (name && nx_addr_readable_shim(managed, 136)) {
+        uintptr_t message = *(const uintptr_t *)(managed + 24);
+        char text[160] = {0};
+        if (nx_addr_readable_shim(message, 20)) {
+          int length = *(const int *)(message + 16);
+          if (length > (int)sizeof(text) - 1) length = sizeof(text) - 1;
+          if (length > 0 && nx_addr_readable_shim(message + 20, (size_t)length * 2))
+            for (int i = 0; i < length; i++) {
+              uint16_t c = ((const uint16_t *)(message + 20))[i];
+              text[i] = c < 128 ? (char)c : '?';
+            }
+        }
+        debugLogNote("[throw] message: %s\n", text);
+        uintptr_t trace = *(const uintptr_t *)(managed + 128);
+        if (nx_addr_readable_shim(trace, 32)) {
+          uint64_t length = *(const uint64_t *)(trace + 24);
+          if (length > 16) length = 16;
+          for (uint64_t i = 0; i < length; i++) {
+            uintptr_t slot = trace + 32 + i * 8;
+            if (!nx_addr_readable_shim(slot, 8)) break;
+            uintptr_t pc = *(const uintptr_t *)slot;
+            so_module *module = so_find_module_by_addr((void *)pc);
+            if (module)
+              debugLogNote("[throw] trace[%llu] %s+0x%lx\n", (unsigned long long)i,
+                           module->name, (unsigned long)(pc - (uintptr_t)module->load_virtbase));
+          }
+        }
+      }
     }
   }
   if (!g_real_cxa_throw) {
@@ -3126,12 +3179,28 @@ void nx_cxa_throw(void *ex, void *tinfo, void (*dtor)(void *)) {
     g_real_cxa_throw = (void (*)(void *, void *, void (*)(void *)))
                        so_find_addr_rx(&il2cpp_mod, "__cxa_throw");
   }
-  if (g_real_cxa_throw) g_real_cxa_throw(ex, tinfo, dtor);
-  /* Unreachable: __cxa_throw never returns. If it ever did, or if the lookup
-   * failed, stopping here is far better than falling off a noreturn function. */
+  if (g_real_cxa_throw) return (uintptr_t)g_real_cxa_throw;
   debugPrintf("[throw] *** __cxa_throw unavailable -- cannot propagate ***\n");
   for (;;) svcSleepThread(1000000000ULL);
 }
+
+/* Tail into the original runtime: its unwinder cannot walk an NRO frame. */
+__asm__(
+  ".text\n"
+  ".balign 4\n"
+  ".global nx_cxa_throw\n"
+  ".type nx_cxa_throw, %function\n"
+  "nx_cxa_throw:\n"
+  "stp x0, x1, [sp, #-32]!\n"
+  "stp x2, x30, [sp, #16]\n"
+  "add x1, sp, #32\n"
+  "mov x2, x30\n"
+  "bl nx_log_cxa_throw\n"
+  "mov x16, x0\n"
+  "ldp x2, x30, [sp, #16]\n"
+  "ldp x0, x1, [sp], #32\n"
+  "br x16\n"
+  ".size nx_cxa_throw, .-nx_cxa_throw\n");
 
 unsigned nx_throw_count(void) { return g_throw_n; }
 

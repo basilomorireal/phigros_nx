@@ -132,7 +132,7 @@
 /* Bump when shipping. Printed at compile time (#pragma message in main.c)
  * and at boot, so a stale source tree is obvious from either the build
  * output or debug.log. */
-#define PHI_SRC_REV   "phigros-4.0.0-stage6-perf-rc"
+#define PHI_SRC_REV   "phigros-global-4.1.0.1-stab2"
 
 /* ---- Android package name -- VERIFY THIS AGAINST YOUR APK -----------------
  * Returned by our fake getPackageName(). Unity surfaces it as
@@ -150,11 +150,7 @@
  *     aapt dump badging Phigros.apk | head -1                                */
 #define GAME_PACKAGE "com.PigeonGames.Phigros"  /* <-- CHECK YOUR MANIFEST */
 
-/* ---- split-asset auto-join -----------------------------------------------
- * REMOVED. Fruit Ninja shipped 1 MiB .split0/.split1 parts that Unity joins in
- * Java; Phigros does not. nx_splitjoin.c is deleted from this tree. If a
- * future Phigros build ever ships .splitN parts, lift the file back from the
- * fruitninja_nx tree -- it is self-contained. */
+/* Split assets are joined on the PC by tools/stage_global_4_1_0_1.py. */
 #define JOIN_DELETE_PARTS 0
 
 /* Diagnostic: trace futex WAIT/WAKE in the contended allocator region to
@@ -428,10 +424,7 @@
  * source of jitter on a 3-core machine. Set back to 1 to diagnose. */
 #define DEBUG_LOG 1
 
-/* Stage 6 performance RC: keep the logging machinery compiled in so a crash
- * can force-enable a useful [xd] dump, but keep routine runtime logging off.
- * This removes SD writes/formatting from gameplay without sacrificing crash
- * evidence or rare debugLogNote() pressure/watchdog events. */
+/* Keep crash/important-event logging; suppress routine SD-card chatter. */
 #define PHI_RUNTIME_LOG_DEFAULT 0
 #define PHI_RUNTIME_DIAGNOSTICS 0
 
@@ -555,7 +548,7 @@
  * ledger is reprinted in full on any crash dump, so a fault log now carries
  * "here is everything we faked" instead of needing a separate run.
  * Set to 0 for absolute silence (DEBUG_LOG 0 already suppresses the output). */
-#define PHI_JNI_LOUD 1
+#define PHI_JNI_LOUD 0
 
 /* Poison freed newlib blocks with 0xDE (no quarantine, nothing retained).
  * Makes use-after-free deterministic instead of layout-dependent -- see the

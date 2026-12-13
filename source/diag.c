@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "diag.h"
+#include "config.h"
 #include "util.h"   /* debugPrintf */
 #include "so_util.h" /* so_find_module_by_addr for backtrace symbolication */
 
@@ -495,7 +496,7 @@ static void watchdog_main(void *unused) {
     }
     /* round 62: bounded periodic sample during the loading phase */
     { static uint64_t last_probe = 0; static int probes = 0;
-      if (probes < 12 &&
+      if (PHI_RUNTIME_DIAGNOSTICS && probes < 12 &&
           (last_probe == 0 || tick_to_ns(now - last_probe) >= 4000000000ull)) {
         last_probe = now; probes++;
         debugPrintf("\n[wd] ---- periodic load-probe #%d ----\n", probes);

@@ -407,6 +407,10 @@ static uintptr_t so_resolve_symbol(so_module *mod, DynLibFunction *funcs, int nu
 
 int so_resolve(so_module *mod, DynLibFunction *funcs, int num_funcs, int taint_missing_imports) {
   int missing = 0;
+  const char *filename = strrchr(mod->name, '/');
+  filename = filename ? filename + 1 : mod->name;
+  const int trace_throws = strcmp(filename, "libil2cpp.so") == 0;
+  int throw_slots = 0;
   for (int i = 0; i < mod->elf_hdr->e_shnum; i++) {
     char *sh_name = mod->shstrtab + mod->sec_hdr[i].sh_name;
     if (strcmp(sh_name, ".rela.dyn") == 0 || strcmp(sh_name, ".rela.plt") == 0) {
@@ -421,11 +425,18 @@ int so_resolve(so_module *mod, DynLibFunction *funcs, int num_funcs, int taint_m
           case R_AARCH64_GLOB_DAT:
           case R_AARCH64_JUMP_SLOT:
           {
-            if (sym->st_shndx == SHN_UNDEF) {
-              char *name = mod->dynstrtab + sym->st_name;
+            char *name = mod->dynstrtab + sym->st_name;
+            /* The existing throw logger also needs this module's defined PLT symbol. */
+            int intercept_throw = trace_throws && type == R_AARCH64_JUMP_SLOT &&
+                                  strcmp(name, "__cxa_throw") == 0;
+            if (sym->st_shndx == SHN_UNDEF || intercept_throw) {
               uintptr_t addr = so_resolve_symbol(mod, funcs, num_funcs, name);
               if (addr) {
                 *ptr = addr + rels[j].r_addend;
+                if (intercept_throw) {
+                  assert(*ptr == addr && rels[j].r_addend == 0);
+                  throw_slots++;
+                }
               } else {
                 missing++;
                 debugPrintf("%s: unresolved import: %s\n", mod->name, name);
@@ -447,6 +458,11 @@ int so_resolve(so_module *mod, DynLibFunction *funcs, int num_funcs, int taint_m
 
   if (missing)
     debugPrintf("%s: %d unresolved imports\n", mod->name, missing);
+
+  if (trace_throws) {
+    if (throw_slots != 1) fatal_error("Expected one IL2CPP exception logging slot, found %d", throw_slots);
+    debugLogNote("[throw] IL2CPP exception logger connected through its PLT slot\n");
+  }
 
   return 0;
 }

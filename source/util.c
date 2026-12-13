@@ -90,21 +90,29 @@ static volatile int g_log_on = PHI_RUNTIME_LOG_DEFAULT;
 /* Called by the exception handler so a fault is always recorded. */
 void debugLogForceOn(void) { g_log_on = 1; }
 
-/* A rare but important event -- written even in a DEBUG_LOG 0 release build.
+/* A rare but important event -- written even with routine logging disabled.
  * Reserved for things that happen at most a handful of times in a session
  * (memory pressure, a forced GC resume), never anything per-frame: this writes
  * straight through to the card. Flushed immediately, because the interesting
  * cases are the ones followed by a crash. */
 int debugLogNote(char *text, ...) {
-  const int was = g_log_on;
-  g_log_on = 1;
   va_list ap; va_start(ap, text);
   char line[512];
   int n = vsnprintf(line, sizeof line, text, ap);
   va_end(ap);
-  if (n > 0) debugPrintf("%s", line);
-  debugLogFlush();
-  g_log_on = was;
+  if (n > 0) {
+    size_t bytes = (size_t)n < sizeof line ? (size_t)n : sizeof line - 1;
+    /* Never toggle g_log_on: overlapping notes could restore a stale 1. */
+    mutexLock(&g_log_lock);
+    if (g_log_fd < 0) g_log_fd = open(LOG_NAME, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (g_log_fd >= 0) {
+      log_flush_locked();
+      memcpy(g_log_buf, line, bytes);
+      g_log_used = (int)bytes;
+      log_flush_locked();
+    }
+    mutexUnlock(&g_log_lock);
+  }
   return n;
 }
 

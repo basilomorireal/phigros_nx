@@ -14,6 +14,9 @@
 global-metadata.dat
 /romfs/
 /game/
+/Phigros APK/
+*.xapk
+__pycache__/
 
 # Save data
 prefs.kv
@@ -29,3 +32,15 @@ prefs.kv
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local agent configuration and investigation files
+/.agents/
+/.codex/
+/AGENTS.md
+/skills-lock.json
+/.superpowers/
+*.log
+*.nsp
+*.xci
+*.apks
+*.apkm

@@ -107,11 +107,88 @@ extern uintptr_t g_il2cpp_base;
  * ignore the hidden arg and just report no network. */
 static int32_t nx_internet_reachability(void) { return 0; }
 
+static void *(*nx_il2cpp_string_new)(const char *);
+static char nx_streaming_assets_path[768];
+
+static void *nx_get_streaming_assets_path(void *method) {
+  (void)method;
+  return nx_il2cpp_string_new(nx_streaming_assets_path);
+}
+
+static void nx_install_streaming_assets_path(void) {
+  const uint32_t original[] = {0xa9bf4ffeu, 0xf0004313u, 0xf9479e60u, 0xb50000a0u};
+  void *site = (void *)((uintptr_t)il2cpp_mod.load_virtbase + PHI_STREAMING_ASSETS_GETTER);
+  nx_il2cpp_string_new = (void *(*)(const char *))so_find_addr_rx(&il2cpp_mod, "il2cpp_string_new");
+  int length = snprintf(nx_streaming_assets_path, sizeof nx_streaming_assets_path,
+                        "%s/assets", nx_root_nodev());
+  if (length < 0 || (size_t)length >= sizeof nx_streaming_assets_path ||
+      memcmp(site, original, sizeof original) != 0)
+    fatal_error("StreamingAssets path hook validation failed.\nSee debug.log.");
+
+  /* Android's archive URL cannot name our pack-backed local assets. */
+  uint32_t thunk[4] = {0x58000051u, 0xd61f0220u, 0, 0};
+  uintptr_t replacement = (uintptr_t)nx_get_streaming_assets_path;
+  memcpy(&thunk[2], &replacement, sizeof replacement);
+  if (so_patch_code(site, thunk, sizeof thunk) != 0 || memcmp(site, thunk, sizeof thunk) != 0)
+    fatal_error("Could not install the StreamingAssets path hook.\nSee debug.log.");
+  debugLogNote("[assets] Application.streamingAssetsPath -> %s\n", nx_streaming_assets_path);
+}
+
 /* Replacement for Common.FirebaseManager.IsGetMessage (instance method, returns
  * bool). The FirebaseLoading boot state spins on this; force it complete and log
  * once so the run tells us whether state 5 is even reached. */
 static int nx_rd(uintptr_t a);            /* fwd decl: readable-memory check  */
 static uintptr_t nx_pd(uintptr_t a);      /* fwd decl: safe pointer deref      */
+
+__attribute__((used, noinline))
+static void nx_log_bundle_options_failure(uintptr_t value, const int *load_type, uintptr_t *path) {
+  static unsigned logged;
+  if (logged++ >= 16) return;
+  uintptr_t klass = nx_pd(value);
+  uintptr_t expected = nx_pd((uintptr_t)il2cpp_mod.load_virtbase + PHI_BUNDLE_OPTIONS_TYPE);
+  uintptr_t text = nx_pd((uintptr_t)path);
+  char local_path[320] = {0};
+  if (text && nx_rd(text + 16)) {
+    int length = *(const int *)(text + 16);
+    for (int i = 0; i < length && i < (int)sizeof(local_path) - 1; i++) {
+      uintptr_t character = text + 20 + (size_t)i * 2;
+      if (!nx_rd(character)) break;
+      uint16_t c = *(const uint16_t *)character;
+      local_path[i] = c < 128 ? (char)c : '?';
+    }
+  }
+  debugLogNote("[assets] C9 load-info: load_type=%d options=%p class=%p expected=%p path=%s\n",
+               *load_type, (void *)value, (void *)klass, (void *)expected, local_path);
+}
+
+/* All GetLoadInfo exits target this complete epilogue, never its interior. */
+void nx_bundle_options_failure(void);
+__asm__(
+    ".text\n"
+    ".balign 4\n"
+    ".type nx_bundle_options_failure, %function\n"
+    "nx_bundle_options_failure:\n"
+    "mov x0, x22\n"
+    "mov x1, x20\n"
+    "mov x2, x19\n"
+    "bl nx_log_bundle_options_failure\n"
+    "ldp x20, x19, [sp, #32]\n"
+    "ldp x22, x21, [sp, #16]\n"
+    "ldp x30, x23, [sp], #48\n"
+    "ret\n"
+    ".size nx_bundle_options_failure, .-nx_bundle_options_failure\n");
+
+static void nx_install_bundle_options_diagnostic(void) {
+  void *site = (void *)((uintptr_t)il2cpp_mod.load_virtbase + PHI_BUNDLE_OPTIONS_FAILURE);
+  const uint32_t original[] = {0xa9424ff4u, 0xa94157f6u, 0xa8c35ffeu, 0xd65f03c0u};
+  uint32_t thunk[4] = {0x58000051u, 0xd61f0220u, 0, 0};
+  uintptr_t replacement = (uintptr_t)nx_bundle_options_failure;
+  memcpy(&thunk[2], &replacement, sizeof replacement);
+  if (memcmp(site, original, sizeof original) != 0 ||
+      so_patch_code(site, thunk, sizeof thunk) != 0 || memcmp(site, thunk, sizeof thunk) != 0)
+    fatal_error("Could not install bundle-options diagnostics.\nSee debug.log.");
+  debugLogNote("[assets] C9 load-info diagnostic installed\n");
+}
 static int32_t nx_is_get_message(void) {
   static int once = 0;
   if (!once) { once = 1; debugPrintf("[hook] FirebaseManager.IsGetMessage reached -> forced 1\n"); }
@@ -925,6 +1002,43 @@ static int load_module(so_module *mod, const char *name) {
   return 0;
 }
 
+/* Check stock files before using any version-specific addresses or GC globals. */
+static void check_game_version(void) {
+  for (size_t i = 0; i < sizeof(PHI_GAME_FILES) / sizeof(PHI_GAME_FILES[0]); i++) {
+    const PhiGameFile *file = &PHI_GAME_FILES[i];
+    unsigned char hash[SHA256_HASH_SIZE];
+    void *packed = NULL;
+    size_t packed_size = 0;
+    debugLogNote("[version] checking: %s\n", file->path);
+    if (asset_pack_read_all_path(file->path, &packed, &packed_size)) {
+      sha256CalculateHash(hash, packed, packed_size);
+      free(packed);
+    } else {
+      char path[768];
+      snprintf(path, sizeof path, "%s/%s", DATA_ROOT, file->path);
+      FILE *stream = fopen(path, "rb");
+      if (!stream) fatal_error("Missing global 4.1.0.1 file:\n%s", file->path);
+      Sha256Context context;
+      sha256ContextCreate(&context);
+      unsigned char buffer[4096];
+      size_t length;
+      while ((length = fread(buffer, 1, sizeof buffer, stream)) != 0)
+        sha256ContextUpdate(&context, buffer, length);
+      int failed = ferror(stream);
+      if (fclose(stream) != 0) failed = 1;
+      if (failed) fatal_error("Could not verify game file:\n%s", file->path);
+      sha256ContextGetHash(&context, hash);
+    }
+    char hex[SHA256_HASH_SIZE * 2 + 1];
+    for (size_t j = 0; j < sizeof hash; j++)
+      snprintf(hex + j * 2, 3, "%02x", (unsigned)hash[j]);
+    if (strcmp(hex, file->sha256) != 0)
+      fatal_error("Unsupported game file:\n%s\n\nThis build requires the exact stock global\n"
+                  "Phigros 4.1.0.1 files. Do not mix versions.\nSHA256: %s", file->path, hex);
+    debugLogNote("[version] global 4.1.0.1 verified: %s\n", file->path);
+  }
+}
+
 /* engine entry points (unity_entrypoints.h), resolved post-finalize */
 static fn_initJni  Unity_initJni;
 static fn_gfxstate Unity_nativeRecreateGfxState;
@@ -971,8 +1085,13 @@ static int nx_patch_libunity(uintptr_t ub) {
     debugPrintf("[patch] libunity PARTIALLY patched (%d/%d) -> SKIP (won't mix builds)\n", patched, N);
     return 0;
   } else {
-    for (int i = 0; i < N; i++)
-      so_patch_code((void *)(ub + P[i].off), &P[i].to, sizeof P[i].to);
+    for (int i = 0; i < N; i++) {
+      if (so_patch_code((void *)(ub + P[i].off), &P[i].to, sizeof P[i].to) != 0 ||
+          *(volatile uint32_t *)(ub + P[i].off) != P[i].to) {
+        debugPrintf("[patch] could not write allocator instruction @+0x%x\n", P[i].off);
+        return 0;
+      }
+    }
     debugPrintf("[patch] libunity region granularity 256MB->64MB patched (%d sites)\n", N);
   }
   /* Optional branch forces (only when you have located them; see nx_patch_phigros.h). */
@@ -1197,6 +1316,7 @@ int main(int argc, char *argv[]) {
    * path -- is relative to this, so it has to be resolved before the first
    * debugPrintf opens debug.log. Works from any folder under /switch. */
   nx_root_init(argc, argv);
+  debugLogNote("[boot] diagnostic: main entered, root=%s\n", DATA_ROOT);
   (void)argc; (void)argv;
   socketInitializeDefault();
   /* debug.log is opened O_APPEND, so one file can hold several runs. Say so at
@@ -1206,7 +1326,7 @@ int main(int argc, char *argv[]) {
    * be the same stale file from an older .nro, which is invisible unless the
    * build says who it is. __DATE__/__TIME__ change on every rebuild, so two
    * logs from "the same build" that disagree here are not the same build. */
-  debugPrintf("\n[boot] ======== phigros_nx start (region64mb) ========\n"
+  debugLogNote("\n[boot] ======== phigros_nx start (region64mb) ========\n"
               "[boot] rev %s  built %s %s\n"
               "[boot] (debug.log APPENDS -- more than one banner means the file "
               "holds multiple runs)\n",
@@ -1216,14 +1336,18 @@ int main(int argc, char *argv[]) {
    * missing, autogenerate a documented one with the defaults; when it holds
    * retired options (`portrait` among them now), rewrite it without them. */
   {
+    debugLogNote("[boot] reading config: %s\n", nx_rp("/" CONFIG_NAME));
     int crc = read_config(nx_rp("/" CONFIG_NAME));
+    debugLogNote("[boot] read_config returned %d\n", crc);
     if (crc != 0) {
+      debugLogNote("[boot] writing default/updated config\n");
       write_config(nx_rp("/" CONFIG_NAME));
-      debugPrintf("[boot] %s config.txt (handheld_res=%d docked_res=%d)\n",
+      debugLogNote("[boot] write_config returned\n");
+      debugLogNote("[boot] %s config.txt (handheld_res=%d docked_res=%d)\n",
                   crc < 0 ? "created" : "rewrote",
                   config.handheld_res, config.docked_res);
     } else {
-      debugPrintf("[boot] config: handheld_res=%d docked_res=%d\n",
+      debugLogNote("[boot] config: handheld_res=%d docked_res=%d\n",
                   config.handheld_res, config.docked_res);
     }
   }
@@ -1232,6 +1356,7 @@ int main(int argc, char *argv[]) {
    * from older builds, plus the single hidden scratch the probe is redirected
    * to now (libc_shim.c casetest_redirect). */
   {
+    debugLogNote("[boot] scanning case-probe files\n");
     DIR *dd = opendir(DATA_ROOT);
     int swept = 0;
     if (dd) {
@@ -1245,7 +1370,7 @@ int main(int argc, char *argv[]) {
       }
       closedir(dd);
     }
-    if (swept) debugPrintf("[boot] swept %d case-sensitivity probe file(s)\n", swept);
+    if (swept) debugLogNote("[boot] swept %d case-sensitivity probe file(s)\n", swept);
   }
 
   /* CWD fix (mirrors MMX enter_data_dir): title-override / hbloader leaves the
@@ -1256,6 +1381,7 @@ int main(int argc, char *argv[]) {
    * relative read resolves under sdmc:/switch/zookeeper. (Absolute "sdmc:/..."
    * reads are unaffected.) */
   {
+    debugLogNote("[boot] resolving working directory\n");
     char cwd[256] = {0};
     getcwd(cwd, sizeof cwd);
     int rc = chdir(DATA_ROOT);
@@ -1281,10 +1407,10 @@ int main(int argc, char *argv[]) {
 #else
     const int _packed = 0;
 #endif
-  debugPrintf("[boot] data root: %s\n[boot]   found via: %s\n",
+  debugLogNote("[boot] data root: %s\n[boot]   found via: %s\n",
               nx_root(), nx_root_how());
-    debugPrintf("[boot] cwd was '%s' -> chdir(%s)=%d -> '%s'\n", cwd, DATA_ROOT, rc, cwd2);
-    debugPrintf("[boot] reachable(%s): globalgamemanagers=%d metadata=%d unity_app_guid=%d\n",
+    debugLogNote("[boot] cwd was '%s' -> chdir(%s)=%d -> '%s'\n", cwd, DATA_ROOT, rc, cwd2);
+    debugLogNote("[boot] reachable(%s): globalgamemanagers=%d metadata=%d unity_app_guid=%d\n",
                 _packed ? "pack" : "rel, pre-mount", reach_assets, reach_meta, reach_guid);
   }
 
@@ -1300,27 +1426,29 @@ int main(int argc, char *argv[]) {
     /* Wipe BOTH trees, not three hand-listed files: a stale 0-byte
      * global-metadata.dat left directly under il2cpp/ was surviving every
      * boot because none of the three paths below matched it. */
+    debugLogNote("[boot] removing stale extracted il2cpp caches\n");
     nx_rmtree(nx_rp("/il2cpp"));
     nx_rmtree(nx_rp("/il2cpp_tmp"));
     int a = unlink(nx_rp("/il2cpp/unity.ver"));
     int b = unlink(nx_rp("/il2cpp/Metadata/global-metadata.dat"));
     int c = unlink(nx_rp("/il2cpp/Resources/mscorlib.dll-resources.dat"));
-    debugPrintf("[boot] force re-extract: unlink unity.ver=%d metadata=%d resources=%d\n", a, b, c);
+    debugLogNote("[boot] force re-extract: unlink unity.ver=%d metadata=%d resources=%d\n", a, b, c);
   }
 
+  debugLogNote("[boot] checking required syscalls\n");
   check_syscalls();
-  debugPrintf("[boot] syscalls ok\n");
+  debugLogNote("[boot] syscalls ok\n");
   {
     extern char *fake_heap_start, *fake_heap_end;
-    debugPrintf("[boot] mem layout: newlib=%u MB, mmap arena=%u MB @ %p\n",
+    debugLogNote("[boot] mem layout: newlib=%u MB, mmap arena=%u MB @ %p\n",
                 (unsigned)((fake_heap_end - fake_heap_start) / (1024 * 1024)),
                 (unsigned)(g_mmap_arena_size / (1024 * 1024)), g_mmap_arena_base);
     if (g_overcommit)
-      debugPrintf("[boot] OVERCOMMIT on: heap shrunk to %u MB, freed %u MB physical; "
+      debugLogNote("[boot] OVERCOMMIT on: heap shrunk to %u MB, freed %u MB physical; "
                   "arena reserved virtual @ %p (commit on demand)\n",
                   g_oc_heap_mb, g_oc_freed_mb, g_mmap_arena_base);
     else
-      debugPrintf("[boot] OVERCOMMIT off (heap-backed): system_resource=%u MB "
+      debugLogNote("[boot] OVERCOMMIT off (heap-backed): system_resource=%u MB "
                   "(svcMapPhysicalMemory needs >0; unsafe pool exhausted). map_hint=%d alias=%u MB\n",
                   (unsigned)(g_oc_sysres >> 20), g_oc_hint_map, g_oc_alias_mb);
   }
@@ -1341,16 +1469,16 @@ int main(int argc, char *argv[]) {
       u64 a = 0, s = 0;
       svcGetInfo(&a, R[i].a, CUR_PROCESS_HANDLE, 0);
       svcGetInfo(&s, R[i].s, CUR_PROCESS_HANDLE, 0);
-      debugPrintf("[probe] region %-5s base=0x%lx size=%u MB\n",
+      debugLogNote("[probe] region %-5s base=0x%lx size=%u MB\n",
                   R[i].nm, (unsigned long)a, (unsigned)(s >> 20));
     }
     u64 tot = 0, used = 0;
     svcGetInfo(&tot,  InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&used, InfoType_UsedMemorySize,  CUR_PROCESS_HANDLE, 0);
-    debugPrintf("[probe] mem total=%u MB used=%u MB free=%u MB\n",
+    debugLogNote("[probe] mem total=%u MB used=%u MB free=%u MB\n",
                 (unsigned)(tot >> 20), (unsigned)(used >> 20),
                 (unsigned)((tot - used) >> 20));
-    debugPrintf("[probe] svc hinted: MapPhysicalMemory(0x2c)=%d UnmapPhysical(0x2d)=%d "
+    debugLogNote("[probe] svc hinted: MapPhysicalMemory(0x2c)=%d UnmapPhysical(0x2d)=%d "
                 "MapMemory(0x24)=%d UnmapMemory(0x25)=%d\n",
                 envIsSyscallHinted(0x2c), envIsSyscallHinted(0x2d),
                 envIsSyscallHinted(0x24), envIsSyscallHinted(0x25));
@@ -1363,6 +1491,7 @@ int main(int argc, char *argv[]) {
    * (~28 regions) without any libunity patching. Pure diagnostic: map 1 page,
    * verify the sentinel reads back, unmap. */
   {
+    debugLogNote("[boot] beginning heap mapping probe\n");
     u64 hbase = 0, hsize = 0;
     svcGetInfo(&hbase, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&hsize, InfoType_HeapRegionSize,    CUR_PROCESS_HANDLE, 0);
@@ -1385,17 +1514,17 @@ int main(int argc, char *argv[]) {
         if (R_SUCCEEDED(rc)) {
           u32 v = *(volatile u32 *)probe;
           Result u = svcUnmapMemory((void *)probe, src, 0x1000);
-          debugPrintf("[heapprobe] heap-region svcMapMemory @ 0x%lx rc=0x%x read=0x%x unmap=0x%x WORKS=%d\n",
+          debugLogNote("[heapprobe] heap-region svcMapMemory @ 0x%lx rc=0x%x read=0x%x unmap=0x%x WORKS=%d\n",
                       (unsigned long)probe, rc, v, u, v == 0xABCD1234);
           if (R_SUCCEEDED(u)) free(src);
         } else {
-          debugPrintf("[heapprobe] heap-region svcMapMemory @ 0x%lx FAILED rc=0x%x\n",
+          debugLogNote("[heapprobe] heap-region svcMapMemory @ 0x%lx FAILED rc=0x%x\n",
                       (unsigned long)probe, rc);
           free(src);
         }
       }
     } else {
-      debugPrintf("[heapprobe] no unmapped 256MB-aligned spot found in heap region\n");
+      debugLogNote("[heapprobe] no unmapped 256MB-aligned spot found in heap region\n");
     }
   }
 
@@ -1408,7 +1537,9 @@ int main(int argc, char *argv[]) {
   {
     void *pool = NULL;
     size_t winsz = 0;
+    debugLogNote("[boot] scanning stack address space\n");
     void *win = oc_find_stack_window(OC_WINDOW_BYTES, &winsz);
+    debugLogNote("[boot] stack scan returned: window=%p size=%zu\n", win, winsz);
     VirtmemReservation *rv = NULL;
     if (win && winsz) {
       virtmemLock();
@@ -1425,14 +1556,16 @@ int main(int argc, char *argv[]) {
        * OC_POOL_MIN_BYTES, so raising the constant can only ever help. */
       size_t pool_sz = OC_POOL_BYTES;
       for (;;) {
+        debugLogNote("[boot] allocating OC pool: %zu bytes\n", pool_sz);
         pool = memalign(0x1000, pool_sz);
+        debugLogNote("[boot] OC pool allocation returned: %p\n", pool);
         if (pool || pool_sz <= OC_POOL_MIN_BYTES) break;
         pool_sz -= (size_t)128 * 1024 * 1024;
-        debugPrintf("[oc] pool %u MB did not fit -- retrying at %u MB\n",
+        debugLogNote("[oc] pool %u MB did not fit -- retrying at %u MB\n",
                     (unsigned)((pool_sz + (128u << 20)) >> 20), (unsigned)(pool_sz >> 20));
       }
       if (pool && oc_arena_init(win, winsz, pool, pool_sz)) {
-        debugPrintf("[oc] ARMED: window %u MB @ %p, pool %u MB @ %p, heap-backed arena %u MB "
+        debugLogNote("[oc] ARMED: window %u MB @ %p, pool %u MB @ %p, heap-backed arena %u MB "
                     "(total reserve %u MB)%s\n",
                     (unsigned)(winsz >> 20), win, (unsigned)(pool_sz >> 20), pool,
                     (unsigned)(g_mmap_arena_size >> 20),
@@ -1443,15 +1576,15 @@ int main(int argc, char *argv[]) {
           VirtmemReservation *rv2 = virtmemAddReservation(g_oc_win2, g_oc_win2_sz);
           virtmemUnlock();
           if (rv2 && oc_arena_add_window(g_oc_win2, g_oc_win2_sz))
-            debugPrintf("[oc] ARMED window 2: %u MB @ %p (total window VA %u MB)\n",
+            debugLogNote("[oc] ARMED window 2: %u MB @ %p (total window VA %u MB)\n",
                         (unsigned)(g_oc_win2_sz >> 20), g_oc_win2,
                         (unsigned)((winsz + g_oc_win2_sz) >> 20));
         }
       }
       else
-        debugPrintf("[oc] DISABLED: pool=%p init failed -> heap-backed only\n", pool);
+        debugLogNote("[oc] DISABLED: pool=%p init failed -> heap-backed only\n", pool);
     } else {
-      debugPrintf("[oc] DISABLED: no usable stack hole (win=%p sz=%u MB rv=%p) -> heap-backed only\n",
+      debugLogNote("[oc] DISABLED: no usable stack hole (win=%p sz=%u MB rv=%p) -> heap-backed only\n",
                   win, (unsigned)(winsz >> 20), (void *)rv);
     }
   }
@@ -1464,9 +1597,12 @@ int main(int argc, char *argv[]) {
   if (appletGetOperationMode() == AppletOperationMode_Console) { screen_width = 1080; screen_height = 1920; }
   else                                                         { screen_width = 720;  screen_height = 1280; }
 
+  debugLogNote("[boot] entering SDL initialization\n");
   SDL_SetMainReady();
   if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) < 0)
     debugPrintf("SDL_Init failed: %s\n", SDL_GetError());
+
+  debugLogNote("[boot] SDL initialization returned\n");
 
 #if PHI_ASSET_PACK
   /* round 82: handle the asset pack FIRST. If a pack exists, mount it and
@@ -1474,6 +1610,7 @@ int main(int argc, char *argv[]) {
    * build the pack from the joined files, and delete the loose tree. Doing
    * this before check_data() means its stat()s resolve through the pack. */
   int _pack_mounted = 0;
+  debugLogNote("[boot] checking existing asset pack\n");
   if (asset_pack_open_existing(DATA_ROOT)) {
     _pack_mounted = 1;
     nx_create_asset_skeleton();   /* every boot: runtime writes need these */
@@ -1509,11 +1646,7 @@ int main(int argc, char *argv[]) {
         "[data] ****************************************************************\n\n");
     } }
 
-  /* Split-asset join: REMOVED for Phigros. Fruit Ninja shipped four files
-   * chopped into 1 MiB .splitN parts that Unity reassembles in Java; this
-   * game does not, so there is nothing to join and nx_splitjoin.c is not in
-   * this tree. (If a future Phigros build ever ships .splitN parts, the file
-   * is self-contained and can be lifted back from fruitninja_nx.) */
+  /* Global 4.1.0.1 split assets must be joined by the PC staging tool. */
 #if PHI_ASSET_PACK
   /* Build the pack on first boot, now that splits are joined. */
   if (!_pack_mounted) {
@@ -1544,16 +1677,16 @@ int main(int argc, char *argv[]) {
                       (unsigned long long)(tot >> 20));
         }
       } }
-    debugPrintf("[pack] build: starting\n");
+    debugLogNote("[pack] build: starting\n");
     if (!asset_pack_build(nx_rp("/assets"), DATA_ROOT)) {
       debugPrintf("[pack] build FAILED: %s (keeping loose files)\n",
                   asset_pack_error());
     } else if (asset_pack_open_existing(DATA_ROOT)) {
       _pack_mounted = 1;
-      debugPrintf("[pack] built + mounted pack (%zu entries)\n",
+      debugLogNote("[pack] built + mounted pack (%zu entries)\n",
                   asset_pack_entry_count());
       startup_status_update("Removing unpacked asset files");
-      debugPrintf("[pack] removing loose assets/ tree\n");
+      debugLogNote("[pack] removing loose assets/ tree\n");
       nx_rmtree(nx_rp("/assets"));
       nx_create_asset_skeleton();   /* runtime writes need somewhere to go */
     }
@@ -1564,16 +1697,17 @@ int main(int argc, char *argv[]) {
   nx_dump_dir(nx_rp("/il2cpp"), "before-boot");
   nx_dump_dir(nx_rp("/il2cpp/Metadata"), "before-boot");
   check_data(_pack_mounted);
+  check_game_version();
 
   /* load the three modules; libil2cpp resolves its engine calls against libunity
    * module-to-module during relocation. */
-  debugPrintf("[boot] loading modules...\n");
+  debugLogNote("[boot] loading modules...\n");
   if (load_module(&main_mod,   LIB_MAIN)   < 0) fatal_error("Could not load %s", LIB_MAIN);
-  debugPrintf("[boot] loaded libmain   @ virtbase %p\n", (void *)main_mod.load_virtbase);
+  debugLogNote("[boot] loaded libmain   @ virtbase %p\n", (void *)main_mod.load_virtbase);
   if (load_module(&unity_mod,  LIB_UNITY)  < 0) fatal_error("Could not load %s", LIB_UNITY);
-  debugPrintf("[boot] loaded libunity  @ virtbase %p\n", (void *)unity_mod.load_virtbase);
+  debugLogNote("[boot] loaded libunity  @ virtbase %p\n", (void *)unity_mod.load_virtbase);
   if (load_module(&il2cpp_mod, LIB_IL2CPP) < 0) fatal_error("Could not load %s", LIB_IL2CPP);
-  debugPrintf("[boot] loaded libil2cpp @ virtbase %p\n", (void *)il2cpp_mod.load_virtbase);
+  debugLogNote("[boot] loaded libil2cpp @ virtbase %p\n", (void *)il2cpp_mod.load_virtbase);
 
   /* Exceed7 NativeAudio. Its OpenSL imports (SL_IID_ENGINE / _PLAY / _VOLUME /
    * _ANDROIDSIMPLEBUFFERQUEUE + slCreateEngine) bind against the same
@@ -1639,7 +1773,8 @@ int main(int argc, char *argv[]) {
    * with their final RX perms and relocated) first; doing it right after
    * load_module faulted at boot (fbstub94: stock .so on SD, PC in the patch
    * path before finalize). */
-  nx_patch_libunity((uintptr_t)unity_mod.load_virtbase);
+  if (!nx_patch_libunity((uintptr_t)unity_mod.load_virtbase))
+    fatal_error("Unity allocator patch verification failed.\nSee debug.log.");
 
   /* Force FMOD to use its native OpenSL ES output instead of Unity's Java
    * AudioTrack driver.
@@ -1681,7 +1816,9 @@ int main(int argc, char *argv[]) {
                   "Menu/UI audio may be silent; chart audio is NativeAudio and "
                   "is unaffected (see PORTING sec 5).\n");
     } else if (*(volatile uint32_t *)(ub + PHI_FMOD_OUTPUT_SITE) == 0x2A1503E1u) {
-      so_patch_code((void *)(ub + PHI_FMOD_OUTPUT_SITE), &req_opensl, sizeof req_opensl);
+      if (so_patch_code((void *)(ub + PHI_FMOD_OUTPUT_SITE), &req_opensl, sizeof req_opensl) != 0 ||
+          *(volatile uint32_t *)(ub + PHI_FMOD_OUTPUT_SITE) != req_opensl)
+        fatal_error("Could not apply the Unity audio patch.\nSee debug.log.");
       debugPrintf("[fmod] output forced to OpenSL(22) @libunity+PHI_FMOD_OUTPUT_SITE\n");
     } else {
       debugPrintf("[fmod] SKIP force-OpenSL: +fmod = 0x%08x, not `mov w1,w21` -- "
@@ -1700,29 +1837,16 @@ int main(int argc, char *argv[]) {
      * patch only if the prologue is the expected `stp x30,x19,[sp,#-0x10]!`. */
     if (*(volatile uint32_t *)(ub + PHI_PACING_GETTER) == 0xA9BF4FFEu) {
       uint32_t off_pacing[2] = { 0x52800000u /* mov w0,#0 */, 0xD65F03C0u /* ret */ };
-      so_patch_code((void *)(ub + PHI_PACING_GETTER), off_pacing, sizeof off_pacing);
+      if (so_patch_code((void *)(ub + PHI_PACING_GETTER), off_pacing, sizeof off_pacing) != 0 ||
+          memcmp((void *)(ub + PHI_PACING_GETTER), off_pacing, sizeof off_pacing) != 0)
+        fatal_error("Could not apply the Unity frame-pacing patch.\nSee debug.log.");
       debugPrintf("[pace] frame-pacing (Swappy) force-disabled @libunity+PHI_PACING_GETTER\n");
     } else {
       debugPrintf("[pace] SKIP Swappy-disable: +pacing = 0x%08x, not `stp x30,x19` -- "
                   "libunity differs (see PORTING)\n", *(volatile uint32_t *)(ub + PHI_PACING_GETTER));
     }
 
-    /* UI language override for Phigros CN 4.0.0.
-     * Java/JNI remains en/US; only Application.systemLanguage is zh-CN. */
-    {
-      volatile uint32_t *lang =
-          (volatile uint32_t *)(ub + PHI_SYSTEM_LANGUAGE_GETTER);
-      if (lang[0] == PHI_SYSTEM_LANGUAGE_ORIG) {
-        uint32_t zhcn[2] = { 0x52800500u, 0xD65F03C0u };
-        so_patch_code((void *)lang, zhcn, sizeof zhcn);
-        debugPrintf("[lang] Application.systemLanguage -> ChineseSimplified (40); Java locale en/US\n");
-      } else if (lang[0] == 0x52800500u && lang[1] == 0xD65F03C0u) {
-        debugPrintf("[lang] ChineseSimplified patch already present\n");
-      } else {
-        debugPrintf("[lang] SKIP UI language patch: +0x%x = 0x%08x, expected 0x%08x\n",
-                    PHI_SYSTEM_LANGUAGE_GETTER, lang[0], PHI_SYSTEM_LANGUAGE_ORIG);
-      }
-    }
+    /* Global build: preserve the engine's normal language selection. */
 
     /* fbstub66: neutralise FMOD's OpenSL buffer-geometry validation.
      *
@@ -1823,6 +1947,8 @@ int main(int argc, char *argv[]) {
   /* fake JNI + our environment, then HID */
   jni_init();
   unity_environment_init(DATA_ROOT);
+  nx_install_streaming_assets_path();
+  nx_install_bundle_options_diagnostic();
   android_native_update_mode();
   android_native_input_init();
   debugPrintf("[boot] jni + env + hid ready\n");
@@ -1856,9 +1982,9 @@ int main(int argc, char *argv[]) {
   {
     typedef int (*fn_jnionload)(void *vm, void *reserved);
     fn_jnionload Unity_JNI_OnLoad = (fn_jnionload)UNITY_RESOLVE(unity_mod, OFF_JNI_OnLoad);
-    debugPrintf("[boot] calling JNI_OnLoad(fake_vm)...\n");
+    debugLogNote("[boot] calling JNI_OnLoad(fake_vm)...\n");
     int jver = Unity_JNI_OnLoad(fake_vm, NULL);
-    debugPrintf("[boot] JNI_OnLoad returned 0x%x\n", jver);
+    debugLogNote("[boot] JNI_OnLoad returned 0x%x\n", jver);
   }
 
   /* Register the JavaVM with the il2cpp runtime. il2cpp caches the VM in a
@@ -2018,14 +2144,14 @@ int main(int argc, char *argv[]) {
    * safe to call -- see the boot-time note above. The managed SDK's native calls
    * are answered by firebase_stub.c through dlsym_fake.) */
 
-  debugPrintf("[boot] calling initJni...\n");
+  debugLogNote("[boot] calling initJni...\n");
   Unity_initJni(fake_env, fake_unityplayer_thiz, fake_context_obj);
-  debugPrintf("[boot] initJni returned; nativeRecreateGfxState...\n");
+  debugLogNote("[boot] initJni returned; nativeRecreateGfxState...\n");
   Unity_nativeRecreateGfxState(fake_env, fake_unityplayer_thiz, 0, fake_surface_obj);
   nx_gpu_probe();   /* hardware-vs-software ASTC, one line in debug.log */
-  debugPrintf("[boot] gfx state created; sendSurfaceChanged...\n");
+  debugLogNote("[boot] gfx state created; sendSurfaceChanged...\n");
   Unity_nativeSendSurfaceChanged(fake_env, fake_unityplayer_thiz);
-  debugPrintf("[boot] surface change sent; resuming + focusing player loop\n");
+  debugLogNote("[boot] surface change sent; resuming + focusing player loop\n");
 
   /* CRITICAL: on Android the Unity player loop only advances Update/coroutines/
    * animation when the app is RESUMED and FOCUSED. The Java UnityPlayer drives
@@ -2037,7 +2163,7 @@ int main(int argc, char *argv[]) {
    * transitions the lifecycle normally would before the render loop. */
   Unity_nativeResume(fake_env, fake_unityplayer_thiz);
   Unity_nativeFocusChanged(fake_env, fake_unityplayer_thiz, 1 /* hasFocus */);
-  debugPrintf("[boot] resumed + focus=true; entering render loop\n");
+  debugLogNote("[boot] resumed + focus=true; entering render loop\n");
 #if PHI_HAVE_TIME_FIX
 #if PHI_HAVE_TIME_FIX
   nx_install_time_fix();   /* hook Update + clock thread before the first nativeRender */

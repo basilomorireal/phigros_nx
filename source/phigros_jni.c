@@ -248,6 +248,13 @@ void *phigros_dispatch_object(void *recv, const void *idv, va_list va) {
     return jni_make_object(id->cls);
   }
 
+  /* BridgeAndroid's constructor invokes a method on this singleton. */
+  if (!strcmp(id->cls, "com/tds/common/bridge/Bridge") &&
+      !strcmp(id->name, "getInstance")) {
+    debugLogNote("[jni] returning offline TapTap bridge singleton\n");
+    return jni_make_object("com/tds/common/bridge/Bridge");
+  }
+
   /* TapTap: a null AccessToken / Profile is exactly "not logged in", which is
    * the state the offline path expects. Returning a labelled object instead
    * would make the C# think a session exists and then fault reading it. */
@@ -390,8 +397,10 @@ int phigros_field_int(const void *idv, uint64_t *out) {
   if (!has(id->cls, "Exceed7/NativeAudio")) return 0;
 
   if (!strcmp(id->name, "sampleRate") ||
+      !strcmp(id->name, "nativeSamplingRate") ||
       !strcmp(id->name, "outputSampleRate")) { *out = (uint64_t)g_na_rate;   return 1; }
   if (!strcmp(id->name, "bufferSize")  ||
+      !strcmp(id->name, "optimalBufferSize") ||
       !strcmp(id->name, "framesPerBurst") ||
       !strcmp(id->name, "outputBufferSize")) { *out = (uint64_t)g_na_buffer; return 1; }
   if (!strcmp(id->name, "nativeSourceCount")) { *out = PHI_AUDIO_NATIVE_SOURCES; return 1; }

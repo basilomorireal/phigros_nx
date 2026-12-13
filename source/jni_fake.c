@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include <time.h>
 #include <switch.h>
+#include <assert.h>
 
 #include "config.h"
 #include "util.h"
@@ -1345,16 +1346,6 @@ static void *act_object(const FakeID *id, va_list va) {
        !strcmp(id->name, "getDefault")))   /* exact: getDefault only */
     return jni_make_object("java/util/Locale");
 
-  /* Object.getClass() can NEVER be null in Java -- returning NULL here made
-   * managed code NPE immediately (log: NULL-return at 6147, first NRE at
-   * 6160). Unity asks for it through the generic path, so the signature
-   * reads ()Ljava/lang/Object; rather than ()Ljava/lang/Class;.
-   * act_object() has no receiver, so this cannot vary the class by object --
-   * that is fine: the one case that needs a specific class (Bitmap) is
-   * answered by j_GetObjectClass on the JNI env path, not by a method call. */
-  if (!strcmp(id->name, "getClass"))       /* exact: not getClassName */
-    return intern_class("java/lang/Object");
-
   /* Context path getters, and File.getAbsolutePath on their result.
    *
    * unity_jni.c handles these, but only behind has(cls,"content/Context") and
@@ -1619,9 +1610,28 @@ static void log_app_upcall(const FakeID *id) {
   debugPrintf("[jni] app upcall: %s.%s%s\n", id->cls, id->name, id->sig);
 }
 
+static void *j_GetObjectClass(void *env, void *obj);
 static void *dispatch_object(void *recv, const FakeID *id, va_list va) {
   jni_approx_arm();
   log_app_upcall(id);
+  if (recv && nx_tag_of(recv) == TAG_ID && !strcmp(id->name, "getDeclaringClass"))
+    return intern_class(((const FakeID *)recv)->cls);
+  if (name_has(id->cls, "ReflectionHelper") && !strcmp(id->name, "getFieldSignature")) {
+    void *field = va_arg(va, void *);
+    if (field && nx_tag_of(field) == TAG_ID)
+      return jni_make_string(((const FakeID *)field)->sig);
+    return jni_make_string("");
+  }
+  if (!strcmp(id->name, "getClass")) return j_GetObjectClass(NULL, recv);
+  uintptr_t receiver = (uintptr_t)recv, classes = (uintptr_t)class_pool;
+  if (!strcmp(id->name, "getName") && receiver >= classes &&
+      receiver - classes < (size_t)class_count * sizeof(FakeClass) &&
+      (receiver - classes) % sizeof(FakeClass) == 0) {
+    char name[96];
+    snprintf(name, sizeof name, "%s", class_name_of(recv));
+    for (char *p = name; *p; p++) if (*p == '/') *p = '.';
+    return jni_make_string(name);
+  }
   /* MotionEvent.obtain(MotionEvent): copy factory. The engine copies our
    * injected event and reads the copy after inject returns; return a real
    * UEvent copy so getSource/getX/getY on it hit our handlers (else they read
@@ -1807,6 +1817,12 @@ static void *j_FindClass(void *env, const char *name) {
 static void *j_GetObjectClass(void *env, void *obj) {
   (void)env;
   if (obj && nx_tag_of(obj) == BITMAP_TAG) return intern_class("android/graphics/Bitmap");
+  uintptr_t receiver = (uintptr_t)obj, objects = (uintptr_t)iobj_pool;
+  if (receiver >= objects && receiver - objects < (size_t)iobj_count * sizeof(FakeObject) &&
+      (receiver - objects) % sizeof(FakeObject) == 0) {
+    const char *name = ((const FakeObject *)obj)->label;
+    if (phigros_owns_class(name)) return intern_class(name);
+  }
   return intern_class("java/lang/Object");
 }
 static void *j_GetMethodID(void *env, void *cls, const char *name, const char *sig) {
@@ -2477,6 +2493,8 @@ static void *field_object(const FakeID *id) {
   const char *n = id->name, *c = id->cls;
   { const int sl = field_slot(id);
     if (sl >= 0 && g_field_kind[sl] == FLD_OBJ) return (void *)(uintptr_t)g_field_w[sl]; }
+  if (name_has(c, "NativeAudio$DeviceAudioInformation") && !strcmp(n, "outputDevices"))
+    return jni_new_object_array(0, NULL);
   /* software-keyboard result: the engine reads it as a String field */
   if (n && (!strcmp(n, "text") || !strcmp(n, "mText") ||
             !strcmp(n, "inputText") || !strcmp(n, "m_Text") ||
@@ -2682,7 +2700,9 @@ static void *j_FromReflectedMethod(void *env, void *m) {
   if (m && nx_tag_of(m) == TAG_ID) return m;   /* proxy_run passes the real run() id */
   return get_id("java/lang/reflect/Method", "invoke", "()V"); }
 static void *j_FromReflectedField(void *env, void *f) {
-  (void)env; (void)f; return get_id("java/lang/reflect/Field", "field", "()V"); }
+  (void)env;
+  if (f && nx_tag_of(f) == TAG_ID) return f;
+  return get_id("java/lang/reflect/Field", "field", "()V"); }
 static void *j_ToReflectedMethod(void *env, void *cls, void *mid, juint isStatic) {
   (void)env; (void)cls; (void)isStatic; return mid ? mid : jni_make_object("java/lang/reflect/Method"); }
 static void *j_ToReflectedField(void *env, void *cls, void *fid, juint isStatic) {
@@ -3084,4 +3104,40 @@ void jni_init(void) {
   vm_table[5] = (void *)vm_DetachCurrentThread;
   vm_table[6] = (void *)vm_GetEnv;
   vm_table[7] = (void *)vm_AttachCurrentThread; // AttachCurrentThreadAsDaemon
+
+#if DEBUG_LOG
+  void *info = jni_make_object("com/Exceed7/NativeAudio/NativeAudio$DeviceAudioInformation");
+  void *info_class = j_GetObjectClass(NULL, info);
+  assert(!strcmp(class_name_of(info_class), "com/Exceed7/NativeAudio/NativeAudio$DeviceAudioInformation"));
+  FakeID *rate = get_id(class_name_of(info_class), "nativeSamplingRate", "I");
+  FakeID *buffer = get_id(class_name_of(info_class), "optimalBufferSize", "I");
+  FakeID *outputs = get_id(class_name_of(info_class), "outputDevices", "Ljava/lang/Object;");
+  assert(field_int(rate) == PHI_AUDIO_SAMPLE_RATE);
+  assert(field_int(buffer) == PHI_AUDIO_BUFFER_FRAMES);
+  FakeID *find_field = get_id("com/unity3d/player/ReflectionHelper", "getFieldID",
+                            "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/reflect/Field;");
+  void *field_args[] = {info_class, jni_make_string("outputDevices"),
+                       jni_make_string("Ljava/lang/Object;"), NULL};
+  void *reflected = j_CallObjectMethodA(NULL, NULL, find_field, field_args);
+  FakeID *signature_id = get_id("com/unity3d/player/ReflectionHelper", "getFieldSignature",
+                               "(Ljava/lang/reflect/Field;)Ljava/lang/String;");
+  void *signature_args[] = {reflected};
+  void *signature = j_CallObjectMethodA(NULL, NULL, signature_id, signature_args);
+  FakeID *declaring_id = get_id("java/lang/reflect/Field", "getDeclaringClass", "()Ljava/lang/Class;");
+  void *declaring = j_CallObjectMethod(NULL, reflected, declaring_id);
+  assert(!strcmp(safe_utf(signature), "Ljava/lang/Object;"));
+  assert(declaring == info_class && j_FromReflectedField(NULL, reflected) == outputs);
+  void *resolved = j_GetFieldID(NULL, declaring, "outputDevices", safe_utf(signature));
+  assert(resolved == outputs);
+  void *devices = j_GetObjectField(NULL, info, resolved);
+  assert(devices && j_GetArrayLength(NULL, devices) == 0);
+  delete_local(devices);
+  FakeID *get_class = get_id("java/lang/Object", "getClass", "()Ljava/lang/Object;");
+  FakeID *get_name = get_id("java/lang/Class", "getName", "()Ljava/lang/String;");
+  void *service = jni_make_object("com/tds/common/wrapper/TDSCommonServiceImpl");
+  void *service_class = j_CallObjectMethod(NULL, service, get_class);
+  void *service_name = j_CallObjectMethod(NULL, service_class, get_name);
+  assert(!strcmp(safe_utf(service_name), "com.tds.common.wrapper.TDSCommonServiceImpl"));
+  debugLogNote("[jni] NativeAudio reflection chain and SDK class-name self-checks passed\n");
+#endif
 }
