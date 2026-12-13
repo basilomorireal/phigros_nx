@@ -19,7 +19,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 TARGET    := phigros_nx
 APP_TITLE := Phigros
-APP_AUTHOR := eone
+APP_AUTHOR := noelle
 APP_VERSION := 4.1.0.1-stab2
 APP_ICON  := $(TOPDIR)/icon.jpg
 export APP_TITLE APP_AUTHOR APP_VERSION APP_ICON
@@ -72,7 +72,8 @@ DEPENDS := $(OFILES:.o=.d)
 # embed the icon + NACP (title/author/version) into the NRO asset section
 NROFLAGS := --icon=$(APP_ICON) --nacp=$(OUTPUT).nacp
 all : $(OUTPUT).nro
-$(OUTPUT).nro : $(OUTPUT).elf $(OUTPUT).nacp
+$(OUTPUT).nro : $(OUTPUT).elf $(OUTPUT).nacp $(APP_ICON)
+$(OUTPUT).nacp : $(TOPDIR)/Makefile
 $(OUTPUT).elf : $(OFILES)
 -include $(DEPENDS)
 endif
