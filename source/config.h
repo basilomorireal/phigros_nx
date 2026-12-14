@@ -132,7 +132,7 @@
 /* Bump when shipping. Printed at compile time (#pragma message in main.c)
  * and at boot, so a stale source tree is obvious from either the build
  * output or debug.log. */
-#define PHI_SRC_REV   "phigros-global-4.1.0.1-video3"
+#define PHI_SRC_REV   "phigros-global-4.1.0.1-video6"
 
 /* ---- Android package name -- VERIFY THIS AGAINST YOUR APK -----------------
  * Returned by our fake getPackageName(). Unity surfaces it as

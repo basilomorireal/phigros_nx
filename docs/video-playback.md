@@ -1,4 +1,51 @@
-# Experimental video playback (video3)
+# Experimental video playback (video6)
+
+## Video6 codec teardown candidate
+
+Video5 confirms two video buffers per clip are handed off and released successfully,
+and AAC output reports stereo 44100 Hz PCM. It does not establish which later call
+stalls. Unity's cleanup code can stop the same codec repeatedly before deleting it.
+The adapter previously implemented every stop as another flush and retained the
+configured decoder. Video6 closes the decoder/device on stop, permits repeated
+stops, and requires configuration before starting again. Delete stops any remaining
+configured decoder before freeing frame containers, mutexes and buffers.
+
+Flush and stop release pending packets and application-held frame references before
+resetting or closing the backend. Flush preserves the configured/started state;
+stop releases the decoder, device, scaler and retained surface. Stage messages mark
+buffer release, backend reset/close, device release and final deletion so a device
+stall can be attributed to a specific teardown stage. Host checks exercise the real
+functions with a backend that rejects closing/resetting while those references are
+held, including repeated stop, delete after stop and delete while configured.
+This corrects lifecycle handling; resolution of the observed stall needs device testing.
+
+## Video5 output-format/release trace
+
+Video4 produced first video frames and PCM audio frames on hardware and handed
+video buffers to Unity, but the screen and audio remained absent. No remaining
+format or release mismatch is confirmed. Video5 preserves playback behavior and
+logs the first two output-format requests, up to twelve integer key queries in
+each returned format, and the first three buffer handoffs and release calls per
+codec. Release logs bracket the operation and retain Unity's render flag and
+timestamp. This bounds SD logging while showing which preparation boundary stops
+progressing. It is a diagnostic build, not a confirmed playback fix.
+
+## Video4 decoded output candidate
+
+Video3 successfully resolved both Igallta clips, opened their tracks and configured
+H.264/AAC decoders, but the device still showed black with no sound. Unity passed
+no output surface, selecting its raw-buffer video presentation path. Video4 reports
+decoded video as `video/raw` (PCM remains `audio/raw`), announces the initial output
+format after conversion of a real frame, and retains that frame across the format
+notification until Unity dequeues/releases it. Unity continues to own YUV texture
+upload, audio routing and timing. It does not force the unobserved SurfaceTexture path.
+
+One-time per-codec messages identify start, first packet submission/acceptance,
+first output poll, first converted frame and raw-buffer handoff. These distinguish
+a decoder stall from a later engine presentation issue without enabling verbose
+logging. Host checks cover the actual output-format/frame ownership sequence,
+EAGAIN, delayed EOS, flush, raw MIME types and notifications outside the codec lock.
+Picture, audio and progression still require Switch validation.
 
 ## Video3 file-location candidate
 
@@ -46,7 +93,7 @@ pacman -S --needed switch-ffmpeg
 make -j2 'CURDIR=$(shell cygpath -ams .)'
 ```
 
-The Makefile obtains the static decoder link flags from the Switch `pkg-config` wrapper. This build identifies itself as `4.1.0.1-video3`. No new game-asset extraction or conversion is required for the test: retain the same verified 4.1.0.1 files/asset pack.
+The Makefile obtains the static decoder link flags from the Switch `pkg-config` wrapper. This build identifies itself as `4.1.0.1-video6`. No new game-asset extraction or conversion is required for the test: retain the same verified 4.1.0.1 files/asset pack.
 
 ## Device test
 

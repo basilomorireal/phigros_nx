@@ -14,12 +14,19 @@ class MediaQueueChecks(unittest.TestCase):
         queue = source[source.index('ssize_t AMediaCodec_dequeueInputBuffer('):source.index('static int output_reserve(')]
         output = source[source.index('ssize_t AMediaCodec_dequeueOutputBuffer('):source.index('uint8_t *AMediaCodec_getOutputBuffer(')]
         flush = source[source.index('int AMediaCodec_flush('):source.index('int AMediaCodec_stop(')]
+        discard = source[source.index('static void codec_discard_buffers('):source.index('int AMediaCodec_flush(')]
+        stop = source[source.index('int AMediaCodec_stop('):source.index('ssize_t AMediaCodec_dequeueInputBuffer(')]
+        start = source[source.index('int AMediaCodec_start('):source.index('static void codec_discard_buffers(')]
+        delete = source[source.index('int AMediaCodec_delete('):source.index('int AMediaCodec_configure(')]
         release = source[source.index('int AMediaCodec_releaseOutputBuffer('):source.index('int AMediaCodec_setOutputSurface(')]
+        output_format = source[source.index('AMediaFormat *AMediaCodec_getOutputFormat('):source.index('int AMediaCodec_releaseOutputBuffer(')]
+        get_output = source[source.index('uint8_t *AMediaCodec_getOutputBuffer('):source.index('AMediaFormat *AMediaCodec_getOutputFormat(')]
         harness = r'''
 typedef __int64 int64_t; typedef unsigned __int64 uint64_t;
 typedef unsigned __int64 size_t; typedef __int64 ssize_t; typedef __int64 off_t;
 typedef unsigned char uint8_t; typedef unsigned int uint32_t; typedef int int32_t;
 typedef int bool;
+int _fltused;
 #define NULL ((void *)0)
 #define INT64_MAX 0x7fffffffffffffffLL
 #define AV_NOPTS_VALUE (-INT64_MAX-1)
@@ -31,15 +38,23 @@ typedef int bool;
 #define MEDIA_ERROR (-10000)
 #define MEDIA_EOS 4u
 #define INPUT_CAP (4*1024*1024)
+#define AV_CODEC_ID_AAC 1
+#define AV_CODEC_ID_H264 0
 typedef struct { uint8_t *data; int size; int64_t pts,dts; } AVPacket;
-typedef struct { int width,height; } AVFrame;
+typedef struct { int width,height,retained; } AVFrame;
 typedef struct { int offset,size; int64_t presentationTimeUs; uint32_t flags; } AMediaCodecBufferInfo;
 typedef struct {
  void *ctx,*resample,*lock,*surface; AVPacket *pending; AVFrame *frame,*cpu;
+ void *device,*scale;
  uint8_t *input; size_t output_size; int started,input_owned,output_owned,frame_ready,format_changed;
  int eos_sent,eos_received,pending_eos; int64_t output_pts;
+ unsigned packets,frames;int output_polled;
+ unsigned format_requests,releases,handoffs;
+ int id;
 } AMediaCodec;
 static int held,bad_lock,alloc_fail,packet_used,send_calls,eos_calls,convert_calls,flush_calls;
+static int closed,devices,scale_frees,freed,destroyed,bad_lifetime,watch;
+static AMediaCodec *watched;
 static int sends[16],receives[16],si,ri,presents,notifies,refs;
 static AVPacket packet; static uint8_t packet_data[32];
 static void SDL_LockMutex(void *p) { (void)p; if (held) bad_lock=1; held=1; }
@@ -52,19 +67,45 @@ static int avcodec_send_packet(void *ctx,AVPacket *p) { (void)ctx;send_calls++;i
 static int avcodec_receive_frame(void *ctx,AVFrame *f) { (void)ctx;(void)f;return receives[ri++]; }
 static int convert_output(AMediaCodec *c) { convert_calls++;c->output_size=6;c->output_pts=123;return 0; }
 static void media_error(const char *op,int rc) { (void)op;(void)rc; }
-static void avcodec_flush_buffers(void *p) { (void)p;flush_calls++; }
-static void av_frame_unref(AVFrame *p) { (void)p; }
+static int debugLogNote(char *s,...) { (void)s;return 0; }
+typedef struct { int unused; } AVCodecParameters;
+typedef struct { char mime[48];void *trace_owner;unsigned trace_remaining; } AMediaFormat;
+static AVCodecParameters parameters;static AMediaFormat format;
+static AVCodecParameters *avcodec_parameters_alloc(void) { return &parameters; }
+static int avcodec_parameters_from_context(AVCodecParameters *p,void *ctx) { (void)p;(void)ctx;return 0; }
+static void avcodec_parameters_free(AVCodecParameters **p) { *p=NULL; }
+static AMediaFormat *format_new(AVCodecParameters *p,int64_t us,float fps) { (void)p;(void)us;(void)fps;return &format; }
+static char *strcpy(char *out,const char *s) { char *p=out;while((*p++=*s++));return out; }
+static int strcmp(const char *a,const char *b) { while(*a && *a==*b){a++;b++;}return *a-*b; }
+static void avcodec_flush_buffers(void *p) {
+ (void)p;flush_calls++;
+ if(watch && (watched->frame->retained || watched->cpu->retained || watched->pending)) bad_lifetime=1;
+}
+static void av_frame_unref(AVFrame *p) { if(p) p->retained=0; }
+static void avcodec_free_context(void **p) {
+ if(*p) {
+  if(!held || (watch && (watched->frame->retained || watched->cpu->retained || watched->pending))) bad_lifetime=1;
+  closed++;
+ }
+ *p=NULL;
+}
+static void av_buffer_unref(void **p) { if(*p){if(watched->ctx)bad_lifetime=1;devices++;}*p=NULL; }
+static void av_frame_free(AVFrame **p) { if(*p && (*p)->retained)bad_lifetime=1;*p=NULL; }
+static void sws_freeContext(void *p) { if(p)scale_frees++; }
+static void av_free(void *p) { (void)p; }
+static void free(void *p) { (void)p;freed++; }
+static void SDL_DestroyMutex(void *p) { (void)p;if(held)bad_lifetime=1;destroyed++; }
 static void swr_free(void **p) { *p=NULL; }
 static int nx_video_surface_present(void *s,const uint8_t *p,int w,int h,int64_t pts) {
  (void)s;(void)p;(void)w;(void)h;(void)pts;presents++;return 0;
 }
 static void nx_video_surface_retain(void *s) { (void)s;refs++; }
-static void nx_video_surface_release(void *s) { (void)s;refs--; }
+static void nx_video_surface_release(void *s) { if(s)refs--; }
 static void nx_video_surface_notify(void *s) { (void)s;if(held)bad_lock=1;notifies++; }
 '''
         # The release path only reads the converted output pointer.
         harness = harness.replace('uint8_t *input; size_t', 'uint8_t *input,*output; size_t')
-        harness += queue + output + flush + release + r'''
+        harness += queue + output + discard + flush + stop + start + delete + release + output_format + get_output + r'''
 int main(void) {
  uint8_t input[16]={1,2,3,4};AVFrame frame={2,2};AMediaCodec c={0};AMediaCodecBufferInfo info;
  c.ctx=&c;c.frame=&frame;c.input=input;c.started=1;
@@ -89,6 +130,46 @@ int main(void) {
  alloc_fail=1;if(AMediaCodec_queueInputBuffer(&c,0,0,4,0,0)!=MEDIA_ERROR || !c.input_owned || c.pending) return 16;
  alloc_fail=0;sends[3]=0;if(AMediaCodec_queueInputBuffer(&c,0,0,4,0,0)) return 17;
  if(packet_used || bad_lock || held || refs) return 18;
+ /* A format notification cannot consume a frame or claim readiness before decoding. */
+ AMediaCodec fresh={0};fresh.ctx=&fresh;fresh.frame=&frame;fresh.started=1;fresh.format_changed=1;
+ receives[5]=AVERROR(EAGAIN);receives[6]=0;
+ if(AMediaCodec_dequeueOutputBuffer(&fresh,&info,0)!=-1 || !fresh.format_changed || fresh.frame_ready) return 19;
+ int converted=convert_calls;
+ if(AMediaCodec_dequeueOutputBuffer(&fresh,&info,0)!=-2 || fresh.format_changed ||
+    !fresh.frame_ready || fresh.output_owned || convert_calls!=converted+1) return 20;
+ int received=ri;
+ if(AMediaCodec_dequeueOutputBuffer(&fresh,&info,0)!=0 || !fresh.output_owned ||
+    convert_calls!=converted+1 || ri!=received || info.size!=6 || info.presentationTimeUs!=123) return 21;
+ if(AMediaCodec_releaseOutputBuffer(&fresh,0,0) || fresh.frame_ready) return 22;
+ if(strcmp(AMediaCodec_getOutputFormat(&fresh)->mime,"video/raw")) return 23;
+ fresh.id=AV_CODEC_ID_AAC;
+ if(strcmp(AMediaCodec_getOutputFormat(&fresh)->mime,"audio/raw") || bad_lock || held) return 24;
+ if(fresh.format_requests!=2 || format.trace_owner!=&fresh || format.trace_remaining!=12 ||
+    c.releases!=3 || fresh.releases!=1) return 25;
+ fresh.output=input;fresh.output_owned=1;fresh.output_size=6;
+ for(int i=0;i<5;i++) if(AMediaCodec_getOutputBuffer(&fresh,0,&cap)!=input || cap!=6) return 26;
+ if(fresh.handoffs!=3) return 27;
+ /* Unity stops more than once during cleanup. Close the backend exactly once. */
+ AVFrame cpu={0};AMediaCodec life={0};life.ctx=&life;life.lock=&life;life.device=&life;life.scale=&life;
+ life.frame=&frame;life.cpu=&cpu;life.started=1;life.pending=&packet;packet_used=1;
+ life.frame->retained=life.cpu->retained=1;life.input_owned=life.output_owned=life.frame_ready=1;
+ life.eos_sent=life.eos_received=life.pending_eos=1;life.output_size=9;
+ life.surface=&life;refs=1;watched=&life;watch=1;
+ int flushed=flush_calls;
+ if(AMediaCodec_flush(&life) || bad_lifetime || !life.started || !life.ctx || flush_calls!=flushed+1 ||
+    life.output_owned || life.frame_ready || life.pending || life.output_size) return 28;
+ life.frame->retained=life.cpu->retained=1;life.pending=&packet;packet_used=1;
+ flushed=flush_calls;
+ if(AMediaCodec_stop(&life) || bad_lifetime || life.ctx || life.device || life.scale || life.started ||
+    closed!=1 || devices!=1 || scale_frees!=1 || packet_used || flush_calls!=flushed || life.surface || refs) return 29;
+ if(AMediaCodec_stop(&life) || closed!=1 || devices!=1 || AMediaCodec_start(&life)!=MEDIA_BAD) return 30;
+ if(AMediaCodec_delete(&life) || freed!=1 || destroyed!=1 || bad_lifetime || closed!=1) return 31;
+ /* Deleting a configured codec must perform the same safe stop automatically. */
+ life.ctx=&life;life.device=&life;life.frame=&frame;life.cpu=&cpu;life.frame->retained=life.cpu->retained=1;
+ if(AMediaCodec_start(&life) || !life.started) return 33;
+ if(AMediaCodec_delete(&life) || closed!=2 || devices!=2 || destroyed!=2 || bad_lifetime || held || bad_lock) return 32;
+ AMediaCodec partial={0};
+ if(AMediaCodec_delete(&partial) || AMediaCodec_delete(NULL) || freed!=3 || destroyed!=2 || closed!=2) return 34;
  return 0;
 }
 '''

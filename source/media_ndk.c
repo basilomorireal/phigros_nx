@@ -43,6 +43,8 @@ struct NxMediaFormat {
     float fps;
     int stride, slice_height, color;
     char mime[48];
+    void *trace_owner;
+    unsigned trace_remaining;
 };
 struct NxMediaExtractor {
     AVFormatContext *fmt;
@@ -255,7 +257,17 @@ bool AMediaFormat_getInt64(AMediaFormat *f, const char *key, int64_t *out) {
     else if (!strcmp(key,"max-input-size")) *out = INPUT_CAP;
     else if (!strcmp(key,"rotation-degrees") || !strcmp(key,"crop-left") || !strcmp(key,"crop-top") || !strcmp(key,"encoder-delay") ||
              !strcmp(key,"encoder-padding")) *out = 0;
-    else return false;
+    else {
+        if (f->trace_remaining) {
+            f->trace_remaining--;
+            debugLogNote("[video] codec %p format key %s: absent\n",f->trace_owner,key);
+        }
+        return false;
+    }
+    if (f->trace_remaining) {
+        f->trace_remaining--;
+        debugLogNote("[video] codec %p format key %s: %lld\n",f->trace_owner,key,(long long)*out);
+    }
     return true;
 }
 bool AMediaFormat_getInt32(AMediaFormat *f, const char *key, int32_t *out) {
@@ -268,6 +280,10 @@ bool AMediaFormat_getFloat(AMediaFormat *f, const char *key, float *out) {
 }
 bool AMediaFormat_getString(AMediaFormat *f, const char *key, const char **out) {
     if (!f || !key || !out || strcmp(key,"mime")) return false;
+    if (f->trace_remaining) {
+        f->trace_remaining--;
+        debugLogNote("[video] codec %p format key mime: %s\n",f->trace_owner,f->mime);
+    }
     *out = f->mime; return true;
 }
 void AMediaFormat_setInt32(AMediaFormat *f, const char *key, int32_t v) {
@@ -291,6 +307,9 @@ struct NxMediaCodec {
     size_t output_cap, output_size;
     int started, input_owned, output_owned, frame_ready, format_changed;
     int eos_sent, eos_received, pending_eos;
+    unsigned packets, frames;
+    unsigned format_requests, releases, handoffs;
+    int output_polled;
     int64_t output_pts;
 };
 
@@ -316,12 +335,13 @@ AMediaCodec *AMediaCodec_createDecoderByType(const char *mime) {
 }
 int AMediaCodec_delete(AMediaCodec *c) {
     if (!c) return 0;
-    nx_video_surface_release(c->surface);
-    avcodec_free_context(&c->ctx); av_buffer_unref(&c->device);
+    debugLogNote("[video] codec %p delete: begin\n",c);
+    if (c->ctx) AMediaCodec_stop(c);
     av_packet_free(&c->pending); av_frame_free(&c->frame); av_frame_free(&c->cpu);
     sws_freeContext(c->scale); swr_free(&c->resample);
     av_free(c->input); av_free(c->output);
     if (c->lock) SDL_DestroyMutex(c->lock);
+    debugLogNote("[video] codec %p delete: complete\n",c);
     free(c); return 0;
 }
 int AMediaCodec_configure(AMediaCodec *c, const AMediaFormat *f, void *surface, void *crypto, uint32_t flags) {
@@ -359,23 +379,50 @@ fail:
 }
 int AMediaCodec_start(AMediaCodec *c) {
     if (!c || !c->ctx) return MEDIA_BAD;
-    SDL_LockMutex(c->lock); c->started = 1; SDL_UnlockMutex(c->lock); return 0;
+    SDL_LockMutex(c->lock); c->started = 1; SDL_UnlockMutex(c->lock);
+    debugLogNote("[video] codec %p started (%s)\n",c,c->id == AV_CODEC_ID_H264 ? "H.264" : "AAC");
+    return 0;
 }
-int AMediaCodec_flush(AMediaCodec *c) {
-    if (!c || !c->ctx) return MEDIA_BAD;
-    SDL_LockMutex(c->lock);
-    avcodec_flush_buffers(c->ctx); av_packet_free(&c->pending);
+static void codec_discard_buffers(AMediaCodec *c) {
+    /* NVTEGRA frame-private state can refer to its decoder context. */
+    av_packet_free(&c->pending);
     av_frame_unref(c->frame); av_frame_unref(c->cpu);
     swr_free(&c->resample);
     c->input_owned = c->output_owned = c->frame_ready = 0;
     c->eos_sent = c->eos_received = c->pending_eos = 0;
     c->output_size = 0; c->output_pts = 0;
+}
+int AMediaCodec_flush(AMediaCodec *c) {
+    if (!c || !c->ctx) return MEDIA_BAD;
+    debugLogNote("[video] codec %p flush: begin\n",c);
+    SDL_LockMutex(c->lock);
+    codec_discard_buffers(c);
+    debugLogNote("[video] codec %p flush: buffers released, resetting decoder\n",c);
+    avcodec_flush_buffers(c->ctx);
+    debugLogNote("[video] codec %p flush: complete\n",c);
     SDL_UnlockMutex(c->lock); return 0;
 }
 int AMediaCodec_stop(AMediaCodec *c) {
-    int rc = AMediaCodec_flush(c);
-    if (!rc) { SDL_LockMutex(c->lock); c->started = 0; SDL_UnlockMutex(c->lock); }
-    return rc;
+    if (!c || !c->lock) return MEDIA_BAD;
+    debugLogNote("[video] codec %p stop: begin\n",c);
+    SDL_LockMutex(c->lock);
+    if (!c->ctx) {
+        SDL_UnlockMutex(c->lock);
+        debugLogNote("[video] codec %p stop: already stopped\n",c);
+        return 0;
+    }
+    c->started = 0;
+    codec_discard_buffers(c);
+    debugLogNote("[video] codec %p stop: buffers released, closing decoder\n",c);
+    avcodec_free_context(&c->ctx);
+    debugLogNote("[video] codec %p stop: decoder closed, releasing device\n",c);
+    av_buffer_unref(&c->device);
+    sws_freeContext(c->scale); c->scale = NULL;
+    void *surface = c->surface; c->surface = NULL;
+    SDL_UnlockMutex(c->lock);
+    nx_video_surface_release(surface);
+    debugLogNote("[video] codec %p stop: complete\n",c);
+    return 0;
 }
 ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t timeout) {
     (void)timeout;
@@ -404,8 +451,13 @@ int AMediaCodec_queueInputBuffer(AMediaCodec *c, size_t index, off_t offset, siz
         if (!p || av_new_packet(p,(int)size) < 0) { av_packet_free(&p); rc = AVERROR(ENOMEM); }
         else {
             memcpy(p->data,c->input+offset,size); p->pts = (int64_t)pts; p->dts = AV_NOPTS_VALUE;
+            if (!c->packets) debugLogNote("[video] codec %p submitting first packet: %zu bytes pts=%llu\n",c,size,(unsigned long long)pts);
             rc = avcodec_send_packet(c->ctx,p);
             if (rc == AVERROR(EAGAIN)) { c->pending = p; p = NULL; rc = 0; }
+            if (rc >= 0) {
+                if (!c->packets) debugLogNote("[video] codec %p accepted first packet\n",c);
+                c->packets++;
+            }
             av_packet_free(&p);
         }
     }
@@ -476,26 +528,36 @@ ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c, AMediaCodecBufferInfo *i
     if (!c || !info) return -1;
     SDL_LockMutex(c->lock);
     if (!c->started || c->output_owned || c->eos_received) { SDL_UnlockMutex(c->lock); return -1; }
-    if (c->format_changed) { c->format_changed = 0; SDL_UnlockMutex(c->lock); return -2; }
-    int rc = avcodec_receive_frame(c->ctx,c->frame);
-    if (rc == AVERROR(EAGAIN)) {
-        if (c->pending) {
-            rc = avcodec_send_packet(c->ctx,c->pending);
-            if (rc >= 0) av_packet_free(&c->pending);
-        } else if (c->pending_eos) {
-            rc = avcodec_send_packet(c->ctx,NULL);
-            if (rc >= 0) { c->pending_eos = 0; c->eos_sent = 1; }
+    if (!c->frame_ready) {
+        if (!c->output_polled) {
+            c->output_polled = 1;
+            debugLogNote("[video] codec %p polling decoder output\n",c);
         }
-        if (rc >= 0) rc = avcodec_receive_frame(c->ctx,c->frame);
+        int rc = avcodec_receive_frame(c->ctx,c->frame);
+        if (rc == AVERROR(EAGAIN)) {
+            if (c->pending) {
+                rc = avcodec_send_packet(c->ctx,c->pending);
+                if (rc >= 0) av_packet_free(&c->pending);
+            } else if (c->pending_eos) {
+                rc = avcodec_send_packet(c->ctx,NULL);
+                if (rc >= 0) { c->pending_eos = 0; c->eos_sent = 1; }
+            }
+            if (rc >= 0) rc = avcodec_receive_frame(c->ctx,c->frame);
+        }
+        if (rc == AVERROR_EOF) {
+            *info = (AMediaCodecBufferInfo){0,0,c->output_pts,MEDIA_EOS};
+            c->eos_received = c->output_owned = 1;
+            c->output_size = 0; SDL_UnlockMutex(c->lock); return 0;
+        }
+        if (rc == AVERROR(EAGAIN)) { SDL_UnlockMutex(c->lock); return -1; }
+        if (rc >= 0) rc = convert_output(c);
+        if (rc < 0) { media_error("decode frame",rc); av_frame_unref(c->frame); SDL_UnlockMutex(c->lock); return MEDIA_ERROR; }
+        c->frame_ready = 1;
+        if (!c->frames) debugLogNote("[video] codec %p decoded first frame: %zu bytes pts=%lld\n",c,c->output_size,(long long)c->output_pts);
+        c->frames++;
     }
-    if (rc == AVERROR_EOF) {
-        *info = (AMediaCodecBufferInfo){0,0,c->output_pts,MEDIA_EOS};
-        c->eos_received = c->output_owned = 1;
-        c->output_size = 0; SDL_UnlockMutex(c->lock); return 0;
-    }
-    if (rc == AVERROR(EAGAIN)) { SDL_UnlockMutex(c->lock); return -1; }
-    if (rc >= 0) rc = convert_output(c);
-    if (rc < 0) { media_error("decode frame",rc); av_frame_unref(c->frame); SDL_UnlockMutex(c->lock); return MEDIA_ERROR; }
+    /* Announce decoded output, retaining that first frame until Unity dequeues it. */
+    if (c->format_changed) { c->format_changed = 0; SDL_UnlockMutex(c->lock); return -2; }
     *info = (AMediaCodecBufferInfo){0,(int32_t)c->output_size,c->output_pts,0};
     c->output_owned = c->frame_ready = 1;
     SDL_UnlockMutex(c->lock); return 0;
@@ -503,25 +565,38 @@ ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c, AMediaCodecBufferInfo *i
 uint8_t *AMediaCodec_getOutputBuffer(AMediaCodec *c, size_t index, size_t *size) {
     if (size) *size = 0;
     if (!c || index || !c->output_owned) return NULL;
+    if (c->output_size && c->handoffs < 3) {
+        c->handoffs++;
+        debugLogNote("[video] codec %p buffer handoff #%u: %zu bytes pts=%lld\n",c,c->handoffs,c->output_size,(long long)c->output_pts);
+    }
     if (size) *size = c->output_size;
     return c->output;
 }
 AMediaFormat *AMediaCodec_getOutputFormat(AMediaCodec *c) {
     if (!c || !c->ctx) return NULL;
     SDL_LockMutex(c->lock);
+    unsigned request = ++c->format_requests;
+    if (request <= 2) debugLogNote("[video] codec %p output format request #%u: begin\n",c,request);
     AVCodecParameters *p = avcodec_parameters_alloc();
     AMediaFormat *f = NULL;
     if (p && avcodec_parameters_from_context(p,c->ctx) >= 0) {
         f = format_new(p,0,0);
-        if (f && c->id == AV_CODEC_ID_AAC) strcpy(f->mime,"audio/raw");
+        if (f) {
+            strcpy(f->mime,c->id == AV_CODEC_ID_AAC ? "audio/raw" : "video/raw");
+            if (request <= 2) { f->trace_owner = c; f->trace_remaining = 12; }
+        }
     }
     avcodec_parameters_free(&p);
-    SDL_UnlockMutex(c->lock); return f;
+    SDL_UnlockMutex(c->lock);
+    if (request <= 2) debugLogNote("[video] codec %p output format request #%u: returned %p\n",c,request,f);
+    return f;
 }
 int AMediaCodec_releaseOutputBuffer(AMediaCodec *c, size_t index, bool render) {
     if (!c || index) return MEDIA_BAD;
     SDL_LockMutex(c->lock);
     if (!c->output_owned) { SDL_UnlockMutex(c->lock); return MEDIA_BAD; }
+    unsigned release = ++c->releases;
+    if (release <= 3) debugLogNote("[video] codec %p buffer release #%u: begin render=%d pts=%lld\n",c,release,render,(long long)c->output_pts);
     int rc = 0;
     void *notify = NULL;
     if (render && c->surface && c->frame_ready) {
@@ -531,6 +606,7 @@ int AMediaCodec_releaseOutputBuffer(AMediaCodec *c, size_t index, bool render) {
     c->output_owned = c->frame_ready = 0; av_frame_unref(c->frame);
     SDL_UnlockMutex(c->lock);
     if (notify) { nx_video_surface_notify(notify); nx_video_surface_release(notify); }
+    if (release <= 3) debugLogNote("[video] codec %p buffer release #%u: complete rc=%d\n",c,release,rc);
     return rc ? MEDIA_ERROR : 0;
 }
 int AMediaCodec_setOutputSurface(AMediaCodec *c, void *surface) {
