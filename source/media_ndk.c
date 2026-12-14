@@ -95,6 +95,7 @@ static int64_t media_avio_seek(void *opaque, int64_t offset, int whence) {
 }
 static void extractor_close(AMediaExtractor *e) {
     av_packet_free(&e->packet);
+    if (e->fmt) debugLogNote("[video] extractor %p closing demuxer\n",e);
     avformat_close_input(&e->fmt);
     if (e->io) { av_freep(&e->io->buffer); avio_context_free(&e->io); }
     if (e->fd >= 0) {
@@ -102,6 +103,7 @@ static void extractor_close(AMediaExtractor *e) {
         else close(e->fd);
     }
     e->fd = -1;
+    if (e->source) debugLogNote("[video] extractor %p closing custom source\n",e);
     AMediaDataSource_delete(e->source); e->source = NULL;
     free(e->selected); e->selected = NULL; e->have_packet = 0;
 }
@@ -131,7 +133,15 @@ AMediaExtractor *AMediaExtractor_new(void) {
     if (e) e->fd = -1;
     return e;
 }
-int AMediaExtractor_delete(AMediaExtractor *e) { if (e) { extractor_close(e); free(e); } return 0; }
+int AMediaExtractor_delete(AMediaExtractor *e) {
+    if (e) {
+        debugLogNote("[video] extractor %p delete: begin\n",e);
+        extractor_close(e);
+        debugLogNote("[video] extractor %p delete: complete\n",e);
+        free(e);
+    }
+    return 0;
+}
 int AMediaExtractor_setDataSourceCustom(AMediaExtractor *e, AMediaDataSource *s) {
     if (!e || !s || !s->read || !s->size) return MEDIA_BAD;
     int64_t size = s->size(s->user);
@@ -233,7 +243,9 @@ ssize_t AMediaExtractor_getSampleTrackIndex(AMediaExtractor *e) { return extract
 int AMediaExtractor_seekTo(AMediaExtractor *e, int64_t us, int mode) {
     if (!e || !e->fmt || us < 0 || mode < 0 || mode > 2) return MEDIA_BAD;
     int flags = mode == 1 ? 0 : AVSEEK_FLAG_BACKWARD;
+    debugLogNote("[video] extractor %p seek: begin us=%lld mode=%d\n", e, (long long)us, mode);
     int rc = av_seek_frame(e->fmt, -1, us, flags);
+    debugLogNote("[video] extractor %p seek: complete rc=%d\n", e, rc);
     if (rc < 0) { media_error("seek", rc); return MEDIA_ERROR; }
     av_packet_unref(e->packet); e->have_packet = 0; return 0;
 }

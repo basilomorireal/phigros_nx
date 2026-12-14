@@ -241,6 +241,158 @@ static void nx_install_bundle_options_diagnostic(void) {
     fatal_error("Could not install bundle-options diagnostics.\nSee debug.log.");
   debugLogNote("[assets] C9 load-info diagnostic installed\n");
 }
+__attribute__((used, noinline))
+static int nx_log_video_probe_result(int result) {
+  debugLogNote("[video] Unity preparation probe returned %d\n", result);
+  return result;
+}
+
+__attribute__((used, noinline))
+static int nx_log_video_open_result(int result, void *player) {
+  debugLogNote("[video] Unity playback setup returned %d player=%p\n", result, player);
+  return result;
+}
+
+void nx_video_probe_return(void);
+void nx_video_open_return(void);
+/* Replay the complete stock epilogues; the loggers preserve their return values. */
+__asm__(
+    ".text\n.balign 4\n.type nx_video_probe_return, %function\n"
+    "nx_video_probe_return:\n"
+    "mov w0, w24\n"
+    "bl nx_log_video_probe_result\n"
+    "add sp, sp, #0x350\n"
+    "ldp x20, x19, [sp, #96]\n"
+    "ldp x22, x21, [sp, #80]\n"
+    "ldp x24, x23, [sp, #64]\n"
+    "ldp x26, x25, [sp, #48]\n"
+    "ldp x28, x27, [sp, #32]\n"
+    "ldp x29, x30, [sp, #16]\n"
+    "ldp d9, d8, [sp], #112\n"
+    "ret\n"
+    ".size nx_video_probe_return, .-nx_video_probe_return\n"
+    ".balign 4\n.type nx_video_open_return, %function\n"
+    "nx_video_open_return:\n"
+    "and w0, w24, #1\n"
+    "mov x1, x19\n"
+    "bl nx_log_video_open_result\n"
+    "add sp, sp, #0x250\n"
+    "ldp x20, x19, [sp, #80]\n"
+    "ldp x22, x21, [sp, #64]\n"
+    "ldp x24, x23, [sp, #48]\n"
+    "ldp x26, x25, [sp, #32]\n"
+    "ldp x28, x27, [sp, #16]\n"
+    "ldp x29, x30, [sp], #96\n"
+    "ret\n"
+    ".size nx_video_open_return, .-nx_video_open_return\n");
+
+static void nx_install_video_preparation_trace(void) {
+  const struct {
+    uintptr_t offset, replacement;
+    uint32_t original[4];
+  } sites[] = {
+    {PHI_VIDEO_PROBE_RETURN, (uintptr_t)nx_video_probe_return,
+     {0x2a1803e0u, 0x910d43ffu, 0xa9464ff4u, 0xa94557f6u}},
+    {PHI_VIDEO_OPEN_RETURN, (uintptr_t)nx_video_open_return,
+     {0x12000300u, 0x910943ffu, 0xa9454ff4u, 0xa94457f6u}},
+  };
+  for (size_t i = 0; i < sizeof sites / sizeof sites[0]; i++) {
+    void *site = (void *)((uintptr_t)unity_mod.load_virtbase + sites[i].offset);
+    uint32_t thunk[4] = {0x58000051u, 0xd61f0220u, 0, 0};
+    memcpy(&thunk[2], &sites[i].replacement, sizeof(uintptr_t));
+    if (memcmp(site, sites[i].original, sizeof thunk) ||
+        so_patch_code(site, thunk, sizeof thunk) || memcmp(site, thunk, sizeof thunk))
+      fatal_error("Video preparation trace validation failed.\nSee debug.log.");
+  }
+  debugLogNote("[video] Unity preparation and playback-setup traces installed\n");
+}
+
+__attribute__((used, noinline))
+static void nx_video_trace_track_count(void *object, unsigned count, uintptr_t target) {
+  debugLogNote("[video] track count: begin object=%p count=%u target=%p\n",
+               object, count, (void *)target);
+  ((void (*)(void *, unsigned))target)(object, count);
+  debugLogNote("[video] track count: complete object=%p\n", object);
+}
+
+__attribute__((used, noinline))
+static void nx_video_trace_track_info(void *object, unsigned track, const char *info) {
+  uintptr_t target = (*(uintptr_t **)object)[248 / 8];
+  unsigned value = *(const uint32_t *)(info + 56);
+  debugLogNote("[video] track channels: begin object=%p track=%u value=%u target=%p\n",
+               object, track, value, (void *)target);
+  ((void (*)(void *, unsigned, unsigned))target)(object, track, value);
+  debugLogNote("[video] track channels: complete object=%p\n", object);
+  target = (*(uintptr_t **)object)[264 / 8];
+  value = *(const uint32_t *)(info + 60);
+  debugLogNote("[video] track sample rate: begin object=%p track=%u value=%u target=%p\n",
+               object, track, value, (void *)target);
+  ((void (*)(void *, unsigned, unsigned))target)(object, track, value);
+  debugLogNote("[video] track sample rate: complete object=%p\n", object);
+  target = (*(uintptr_t **)object)[296 / 8];
+  debugLogNote("[video] track layout: begin object=%p track=%u target=%p\n",
+               object, track, (void *)target);
+  ((void (*)(void *, unsigned, const void *))target)(object, track, info + 64);
+  debugLogNote("[video] track layout: complete object=%p\n", object);
+}
+
+uintptr_t nx_video_track_count_tail, nx_video_track_info_tail;
+void nx_video_track_count(void);
+void nx_video_track_info(void);
+/* Keep Unity's callee-saved loop state and invoke the same vtable slots in order. */
+__asm__(
+    ".text\n.balign 4\n.type nx_video_track_count, %function\n"
+    "nx_video_track_count:\n"
+    "mov x23, x19\n"
+    "ldr x8, [x23, #32]!\n"
+    "ldr w24, [sp, #120]\n"
+    "ldr x8, [x8, #232]\n"
+    "mov x0, x23\n"
+    "mov w1, w24\n"
+    "mov x2, x8\n"
+    "bl nx_video_trace_track_count\n"
+    "adrp x17, nx_video_track_count_tail\n"
+    "ldr x17, [x17, :lo12:nx_video_track_count_tail]\n"
+    "br x17\n"
+    ".size nx_video_track_count, .-nx_video_track_count\n"
+    ".balign 4\n.type nx_video_track_info, %function\n"
+    "nx_video_track_info:\n"
+    "ldr x8, [sp, #104]\n"
+    "ldr x9, [x23]\n"
+    "and x10, x24, #0xffff\n"
+    "mov x0, x23\n"
+    "madd x29, x10, x28, x8\n"
+    "mov w1, w24\n"
+    "mov x2, x29\n"
+    "bl nx_video_trace_track_info\n"
+    "adrp x17, nx_video_track_info_tail\n"
+    "ldr x17, [x17, :lo12:nx_video_track_info_tail]\n"
+    "br x17\n"
+    ".size nx_video_track_info, .-nx_video_track_info\n");
+
+static void nx_install_video_track_trace(void) {
+  const struct {
+    uintptr_t offset, replacement;
+    uint32_t original[4];
+  } sites[] = {
+    {PHI_VIDEO_TRACK_COUNT, (uintptr_t)nx_video_track_count,
+     {0xaa1303f7u, 0xf8420ee8u, 0xb9407bf8u, 0xf9407508u}},
+    {PHI_VIDEO_TRACK_INFO, (uintptr_t)nx_video_track_info,
+     {0xf94037e8u, 0xf94002e9u, 0x92403f0au, 0xaa1703e0u}},
+  };
+  nx_video_track_count_tail = (uintptr_t)unity_mod.load_virtbase + PHI_VIDEO_TRACK_COUNT + 28;
+  nx_video_track_info_tail = (uintptr_t)unity_mod.load_virtbase + PHI_VIDEO_TRACK_INFO + 84;
+  for (size_t i = 0; i < sizeof sites / sizeof sites[0]; i++) {
+    void *site = (void *)((uintptr_t)unity_mod.load_virtbase + sites[i].offset);
+    uint32_t thunk[4] = {0x58000051u, 0xd61f0220u, 0, 0};
+    memcpy(&thunk[2], &sites[i].replacement, sizeof(uintptr_t));
+    if (memcmp(site, sites[i].original, sizeof thunk) ||
+        so_patch_code(site, thunk, sizeof thunk) || memcmp(site, thunk, sizeof thunk))
+      fatal_error("Video track trace validation failed.\nSee debug.log.");
+  }
+  debugLogNote("[video] Unity audio-track setup traces installed\n");
+}
+
 static int32_t nx_is_get_message(void) {
   static int once = 0;
   if (!once) { once = 1; debugPrintf("[hook] FirebaseManager.IsGetMessage reached -> forced 1\n"); }
@@ -2001,6 +2153,8 @@ int main(int argc, char *argv[]) {
   unity_environment_init(DATA_ROOT);
   nx_install_streaming_assets_path();
   nx_install_video_file_location();
+  nx_install_video_preparation_trace();
+  nx_install_video_track_trace();
   nx_install_bundle_options_diagnostic();
   android_native_update_mode();
   android_native_input_init();

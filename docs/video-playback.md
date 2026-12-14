@@ -1,4 +1,33 @@
-# Experimental video playback (video6)
+# Experimental video playback (video8)
+
+## Video8 post-probe audio-track setup trace
+
+The video7 device log confirms successful preparation for both clips (`returned 1`),
+but neither playback setup returns. Video8 brackets the next native audio-track
+setters: count, channels, sample rate and layout. The trace invokes Unity's original
+vtable targets with the original arguments and order, reloading the vtable between
+calls as the stock binary does. Extractor seek messages bracket the later rewind.
+These changes identify a blocking boundary; no playback fix is confirmed yet.
+
+The verifier checks every instruction replaced or skipped by the two new thunks.
+Host checks assemble their register/argument setup and execute the C forwarding
+functions against fake vtables, including a vtable change between callbacks.
+The native readiness checks and synchronization remain in place.
+
+## Video7 preparation result and playback setup trace
+
+Video6 confirms the temporary AAC/H.264 decoders finish stopping and deleting.
+That does not confirm extractor cleanup or return from Unity's preparation probe.
+Video7 logs extractor deletion and adds binary-checked return probes for Unity's
+media-information preparation function and its caller's playback setup function.
+The probes replay each complete stock epilogue and preserve its actual return value;
+they do not force readiness, success, callbacks or progression.
+
+The offline verifier checks the complete epilogues against the stock binary. A host
+check assembles the actual trace thunks and compares their return-value operations,
+register restores and stack restores with the verified original instruction words.
+This is a diagnostic build. The remaining preparation/handoff fault is not yet
+identified, and no additional playback behavior change is claimed.
 
 ## Video6 codec teardown candidate
 
@@ -93,7 +122,7 @@ pacman -S --needed switch-ffmpeg
 make -j2 'CURDIR=$(shell cygpath -ams .)'
 ```
 
-The Makefile obtains the static decoder link flags from the Switch `pkg-config` wrapper. This build identifies itself as `4.1.0.1-video6`. No new game-asset extraction or conversion is required for the test: retain the same verified 4.1.0.1 files/asset pack.
+The Makefile obtains the static decoder link flags from the Switch `pkg-config` wrapper. This build identifies itself as `4.1.0.1-video7`. No new game-asset extraction or conversion is required for the test: retain the same verified 4.1.0.1 files/asset pack.
 
 ## Device test
 

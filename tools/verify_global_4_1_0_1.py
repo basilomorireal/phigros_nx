@@ -186,10 +186,24 @@ def verify(directory):
                                      0xaa0303e4, 0xaa0203e3, 0xaa0103e2, 0xf940a525,
                                      0xaa0803e1, 0xd61f00a0, 0xd65f03c0)),
         ('PHI_NATIVE_STRING_ASSIGN', (0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x39408008)),
+        ('PHI_VIDEO_PROBE_RETURN', (0x2a1803e0, 0x910d43ff, 0xa9464ff4, 0xa94557f6,
+                                    0xa9445ff8, 0xa94367fa, 0xa9426ffc, 0xa9417bfd,
+                                    0x6cc723e9, 0xd65f03c0)),
+        ('PHI_VIDEO_OPEN_RETURN', (0x12000300, 0x910943ff, 0xa9454ff4, 0xa94457f6,
+                                   0xa9435ff8, 0xa94267fa, 0xa9416ffc, 0xa8c67bfd,
+                                   0xd65f03c0)),
+        ('PHI_VIDEO_TRACK_COUNT', (0xaa1303f7, 0xf8420ee8, 0xb9407bf8, 0xf9407508,
+                                  0xaa1703e0, 0x2a1803e1, 0xd63f0100)),
+        ('PHI_VIDEO_TRACK_INFO', (0xf94037e8, 0xf94002e9, 0x92403f0a, 0xaa1703e0,
+                                 0x9b1c215d, 0xb9403ba2, 0xf9407d28, 0x2a1803e1,
+                                 0xd63f0100, 0xf94002e8, 0xb9403fa2, 0xaa1703e0,
+                                 0x2a1803e1, 0xf9408508, 0xd63f0100, 0xf94002e8,
+                                 0x910103a2, 0xaa1703e0, 0x2a1803e1, 0xf9409508,
+                                 0xd63f0100)),
     ):
         for index, word in enumerate(words):
             if unity.word(defines[name] + index * 4) != word:
-                raise ValueError(f'{name}: video file-location instruction mismatch')
+                raise ValueError(f'{name}: video hook instruction mismatch')
     if getter is None:
         raise ValueError('Missing global StreamingAssets getter hook')
     for index, original in enumerate((0xa9bf4ffe, 0xf0004313, 0xf9479e60, 0xb50000a0)):
