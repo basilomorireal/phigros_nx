@@ -181,6 +181,15 @@ def verify(directory):
         if unity.word(defines[name]) != word:
             raise ValueError(f'{name}: patch sentinel mismatch')
     getter = defines.get('PHI_STREAMING_ASSETS_GETTER')
+    for name, words in (
+        ('PHI_FILE_LOCAL_LOCATION', (0xaa0003e8, 0xf9420800, 0xb4000100, 0xf9400009,
+                                     0xaa0303e4, 0xaa0203e3, 0xaa0103e2, 0xf940a525,
+                                     0xaa0803e1, 0xd61f00a0, 0xd65f03c0)),
+        ('PHI_NATIVE_STRING_ASSIGN', (0xf81d0ffe, 0xa90157f6, 0xa9024ff4, 0x39408008)),
+    ):
+        for index, word in enumerate(words):
+            if unity.word(defines[name] + index * 4) != word:
+                raise ValueError(f'{name}: video file-location instruction mismatch')
     if getter is None:
         raise ValueError('Missing global StreamingAssets getter hook')
     for index, original in enumerate((0xa9bf4ffe, 0xf0004313, 0xf9479e60, 0xb50000a0)):

@@ -125,6 +125,7 @@ static int extractor_open(AMediaExtractor *e, int64_t size) {
 }
 AMediaExtractor *AMediaExtractor_new(void) {
     AMediaExtractor *e = calloc(1, sizeof *e);
+    debugLogNote("[video] extractor requested: %p\n", e);
     if (e) e->fd = -1;
     return e;
 }

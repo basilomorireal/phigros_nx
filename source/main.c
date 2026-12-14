@@ -115,6 +115,58 @@ static void *nx_get_streaming_assets_path(void *method) {
   return nx_il2cpp_string_new(nx_streaming_assets_path);
 }
 
+static void *(*nx_native_string_assign)(void *, const char *, size_t);
+
+static int nx_resource_file_location(void *identifier, void *output,
+                                     uint64_t *offset, uint64_t *size) {
+  /* Preserve the stock virtual dispatch (libunity+0x669018), including loose files. */
+  void *archive = *(void **)((char *)identifier + 1040);
+  if (archive) {
+    uintptr_t *vtable = *(uintptr_t **)archive;
+    int (*translate)(void *, void *, void *, uint64_t *, uint64_t *) =
+      (void *)vtable[328 / sizeof(uintptr_t)];
+    if (translate(archive, identifier, output, offset, size) & 1) return 1;
+  }
+  const char *name = identifier;
+  if (strnlen(name, 1040) == 1040) return 0;
+  const char *slash = strrchr(name, '/');
+  if (slash) name = slash + 1;
+  /* shortcut: built-in cinematic resources only; extend for other verified clip layouts. */
+  if (strncmp(name, "sharedassets", 12)) return 0;
+  const char *digits = name + 12;
+  while (*digits >= '0' && *digits <= '9') digits++;
+  if (digits == name + 12 || strcmp(digits, ".resource")) return 0;
+  char relative[128];
+  int length = snprintf(relative, sizeof relative, "bin/Data/%s", name);
+  const char *pack;
+  uint64_t pack_offset, resource_size;
+  if (length < 0 || (size_t)length >= sizeof relative ||
+      !asset_pack_file_location(relative, &pack, &pack_offset, &resource_size)) return 0;
+  nx_native_string_assign(output, pack, strlen(pack));
+  *offset = pack_offset;
+  *size = resource_size;
+  debugLogNote("[video] local resource %s -> %s offset=%llu size=%llu\n",
+               name, pack, (unsigned long long)pack_offset, (unsigned long long)resource_size);
+  return 1;
+}
+
+static void nx_install_video_file_location(void) {
+  const uint32_t original[] = {0xaa0003e8u, 0xf9420800u, 0xb4000100u, 0xf9400009u};
+  const uint32_t assign_original[] = {0xf81d0ffeu, 0xa90157f6u, 0xa9024ff4u, 0x39408008u};
+  uintptr_t base = (uintptr_t)unity_mod.load_virtbase;
+  void *site = (void *)(base + PHI_FILE_LOCAL_LOCATION);
+  nx_native_string_assign = (void *)(base + PHI_NATIVE_STRING_ASSIGN);
+  if (memcmp(site, original, sizeof original) ||
+      memcmp((void *)nx_native_string_assign, assign_original, sizeof assign_original))
+    fatal_error("Video file-location hook validation failed.\nSee debug.log.");
+  uint32_t thunk[4] = {0x58000051u, 0xd61f0220u, 0, 0};
+  uintptr_t replacement = (uintptr_t)nx_resource_file_location;
+  memcpy(&thunk[2], &replacement, sizeof replacement);
+  if (so_patch_code(site, thunk, sizeof thunk) || memcmp(site, thunk, sizeof thunk))
+    fatal_error("Could not install video file-location hook.\nSee debug.log.");
+  debugLogNote("[video] pack-backed file-location fallback installed\n");
+}
+
 static void nx_install_streaming_assets_path(void) {
   const uint32_t original[] = {0xa9bf4ffeu, 0xf0004313u, 0xf9479e60u, 0xb50000a0u};
   void *site = (void *)((uintptr_t)il2cpp_mod.load_virtbase + PHI_STREAMING_ASSETS_GETTER);
@@ -1948,6 +2000,7 @@ int main(int argc, char *argv[]) {
   jni_init();
   unity_environment_init(DATA_ROOT);
   nx_install_streaming_assets_path();
+  nx_install_video_file_location();
   nx_install_bundle_options_diagnostic();
   android_native_update_mode();
   android_native_input_init();

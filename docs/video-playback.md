@@ -1,4 +1,29 @@
-# Experimental video playback (video1)
+# Experimental video playback (video3)
+
+## Video3 file-location candidate
+
+Video2 reached two extractors but Unity reported that it could not translate
+`sharedassets15.resource` to a local file, before any decoder configuration.
+Video3 preserves Unity's existing FileIdentifier archive lookup and adds a fallback
+for built-in `sharedassetsN.resource` files. The pack index supplies the physical
+pack filename, entry offset and entry length; Unity adds the VideoClip's own byte
+offset and passes its bounded length to the media adapter. No files are extracted
+or rewritten. Missing resources still fail normally.
+
+The exact Global 4.1.0.1 binary's FileIdentifier virtual dispatch and native string
+assignment entry are checked before installing the hook. Host checks cover the
+actual fallback, original lookup success, absent packs/resources, invalid names,
+and offsets exceeding 4 GiB. Actual decoding and playback still need device testing.
+
+## Video2 diagnostic follow-up
+
+The first device test identified itself as video1 but showed a black screen during
+Igallta with no gameplay transition and no adapter messages. This does not establish
+where playback stops. Video2 preserves playback behavior and quiet mode, while
+recording Unity's AndroidVideoMedia, VideoPlayer and video shader messages through
+all three Android log entry points, plus extractor creation before media opening.
+Its host check covers those log routes with routine logging disabled. Test the same
+sequence and return a fresh log; playback remains unverified.
 
 This development build implements a MediaNDK adapter for Unity's H.264/AAC cinematic path. It is **not yet validated on Switch hardware**. The published `4.1.0.1-stab2` release remains the tested baseline; do not describe this branch as a confirmed fix or publish it as a stable update.
 
@@ -21,7 +46,7 @@ pacman -S --needed switch-ffmpeg
 make -j2 'CURDIR=$(shell cygpath -ams .)'
 ```
 
-The Makefile obtains the static decoder link flags from the Switch `pkg-config` wrapper. This build identifies itself as `4.1.0.1-video1`. No new game-asset extraction or conversion is required for the test: retain the same verified 4.1.0.1 files/asset pack.
+The Makefile obtains the static decoder link flags from the Switch `pkg-config` wrapper. This build identifies itself as `4.1.0.1-video3`. No new game-asset extraction or conversion is required for the test: retain the same verified 4.1.0.1 files/asset pack.
 
 ## Device test
 

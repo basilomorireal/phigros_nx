@@ -199,6 +199,16 @@ static int find_relative(const char *path, size_t *result) {
   return entry_compare_path(path, result);
 }
 
+int asset_pack_file_location(const char *relative, const char **path,
+                             uint64_t *offset, uint64_t *size) {
+  size_t index;
+  if (g_pack_fd < 0 || !path || !offset || !size || !find_relative(relative, &index)) return 0;
+  *path = g_pack_path;
+  *offset = g_entries[index].offset;
+  *size = g_entries[index].size;
+  return 1;
+}
+
 static int find_directory_relative(const char *path, uint64_t *ino) {
   if (!g_entries || !path) return 0;
   size_t length = strlen(path);

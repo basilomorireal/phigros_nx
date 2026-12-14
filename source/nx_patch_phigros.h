@@ -188,6 +188,9 @@ static const NxPatchWord PHI_BRANCH_FORCES[] = { { 0, 0, 0 } };  /* placeholder 
 #define PHI_STREAMING_ASSETS_GETTER 0x3c1db24u
 #define PHI_BUNDLE_OPTIONS_FAILURE 0x1d2c530u
 #define PHI_BUNDLE_OPTIONS_TYPE    0x4272768u
+/* Unity FileIdentifier::GetLocalFile and native string assignment, stock global binary. */
+#define PHI_FILE_LOCAL_LOCATION    0x669018u
+#define PHI_NATIVE_STRING_ASSIGN   0x453ac4u
 
 /* ===========================================================================
  * 3. Swappy frame-pacing gate  -- DERIVED, HIGH confidence

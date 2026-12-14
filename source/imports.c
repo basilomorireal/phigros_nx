@@ -61,6 +61,9 @@ extern int *__errno(void);              // newlib
  * upstream shape of every "non-object in a pointer slot" fault in this port. */
 static void nx_flag_notable(const char *s) {
   if (!s) return;
+  if (strstr(s, "AndroidVideoMedia") || strstr(s, "VideoPlayer") ||
+      strstr(s, "video_YUV420_convert"))
+    debugLogNote("[video] Unity: %s\n", s);
   if (strstr(s, "Error setting value to"))
     debugPrintf("  ^^^ DESERIALIZE FAIL: a field was left unset -- object is "
                 "part-initialised\n");
@@ -71,7 +74,7 @@ static void nx_flag_notable(const char *s) {
 int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
   (void)prio;
 #if DEBUG_LOG
-  va_list list; static char string[0x1000];
+  va_list list; char string[0x1000];
   va_start(list, fmt); vsnprintf(string, sizeof(string), fmt, list); va_end(list);
   debugPrintf("%s: %s\n", tag, string);
   nx_flag_notable(string);
@@ -81,13 +84,14 @@ int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
   return 0;
 }
 int __android_log_write(int prio, const char *tag, const char *text) {
-  (void)prio; debugPrintf("%s: %s\n", tag, text); return 0;
+  (void)prio; debugPrintf("%s: %s\n", tag, text); nx_flag_notable(text); return 0;
 }
 int __android_log_vprint(int prio, const char *tag, const char *fmt, va_list va) {
   (void)prio;
 #if DEBUG_LOG
-  static char string[0x1000]; vsnprintf(string, sizeof(string), fmt, va);
+  char string[0x1000]; vsnprintf(string, sizeof(string), fmt, va);
   debugPrintf("%s: %s\n", tag, string);
+  nx_flag_notable(string);
 #else
   (void)tag; (void)fmt; (void)va;
 #endif
