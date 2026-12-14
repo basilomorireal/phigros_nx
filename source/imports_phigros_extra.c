@@ -1,49 +1,7 @@
-/* imports_phigros_extra.c -- Unity-surface stubs INHERITED from the Fruit
- * Ninja tree and RE-VERIFIED against Phigros.
- *
- * These 75 entries were originally derived for Fruit Ninja. 68 of them are
- * genuinely referenced by THIS game's libmain/libunity/libil2cpp as well --
- * unsurprising, since both are Unity 2022.3 arm64 IL2CPP builds that pull in
- * the same MediaNDK / AImageReader / AHardwareBuffer surface. The 7 that
- * Phigros does not reference (ALooper_pollAll, socketpair, cosh, sinh, tanh,
- * environ) are harmless: a resolver entry only fires when something asks for
- * it. They are kept rather than pruned so this file stays diffable against
- * the upstream tree.
- *
- * The symbols Phigros needs that this file does NOT provide are in
- * imports_phigros_plugin.c -- two for the core libs, the rest for the
- * NativeAudio / TapSDK plugins.
- *
- * They fall into exactly three groups, and the first two are DEAD on Switch:
- *
- *  1. MediaNDK (54 syms: AMediaCodec/Extractor/Format/DataSource + 15 key
- *     strings) -- Unity's VideoPlayer hardware-decode backend. The game DOES
- *     reference VideoPlayer (7 managed call sites: set_url, set_targetTexture,
- *     Prepare, Play, Stop, set_playOnAwake, set_waitForFirstFrame), so these
- *     stubs are reached. They are written to fail FAST and CLEANLY so Unity
- *     raises a prepare error rather than blocking. If the game hangs waiting on
- *     prepareCompleted, escalate to the il2cpp hook in
- *     PORTING_PHIGROS.md sec 7 -- do not try to make these work.
- *
- *  2. AImageReader / AHardwareBuffer / ANativeWindow_toSurface (13 syms) --
- *     the Camera2/ARCore capture path. The game's managed code has ZERO
- *     references to WebCamTexture, UnityEngine.XR or ARCore, so these can
- *     never be reached. Pure link-satisfying stubs.
- *
- *  3. ALooper_pollAll + socketpair (2 syms) -- real, and implemented.
- *
- *  4. cosh / sinh / tanh / environ (4 syms) -- real newlib symbols that the
- *     loader core does not resolve. See the note above the table.
- *
- * Every stub logs once through NOTSUP() so debug.log tells you if one is
- * unexpectedly live.
- *
- * Wire this into the loader the same way imports_pvz_extra.c was:
- *   extern DynLibFunction phigros_extra_functions[];
- *   extern size_t         phigros_extra_numfunctions;
- * and append it to the combined table in imports.c (patches/patch_sources.py
- * does this). The type and the *_functions / *_numfunctions naming are the
- * loader core's, not a choice -- imports.c concatenates these arrays by hand.
+/* Phigros Android platform imports.
+ * MediaNDK symbols now resolve to media_ndk.c (FFmpeg/NVTEGRA).
+ * Camera/ARCore AImageReader/AHardwareBuffer entry points remain unsupported.
+ * Miscellaneous libc/looper entries below retain the existing loader behavior.
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -54,6 +12,7 @@
 #include <sys/socket.h>
 #include <math.h>
 #include "so_util.h"   /* DynLibFunction */
+#include "media_ndk.h"
 #include "util.h"      /* debugPrintf -- the loader core's logger.
                         * NOT diag.h: that header exists but declares no
                         * printf-style logger, and there is no log_printf
@@ -87,46 +46,7 @@ const char *AMEDIAFORMAT_KEY_SLICE_HEIGHT    = "slice-height";
 const char *AMEDIAFORMAT_KEY_STRIDE          = "stride";
 const char *AMEDIAFORMAT_KEY_WIDTH           = "width";
 
-/* ---- MediaNDK: codec / extractor / format / datasource ------------------ */
-static int     AMediaCodec_configure(void) { NOTSUP("AMediaCodec_configure"); return AMEDIA_ERROR_UNSUPPORTED; }
-static void*   AMediaCodec_createDecoderByType(void) { NOTSUP("AMediaCodec_createDecoderByType"); return NULL; }
-static void    AMediaCodec_delete(void) { NOTSUP("AMediaCodec_delete"); }
-static int64_t AMediaCodec_dequeueInputBuffer(void) { NOTSUP("AMediaCodec_dequeueInputBuffer"); return -1; }
-static int64_t AMediaCodec_dequeueOutputBuffer(void) { NOTSUP("AMediaCodec_dequeueOutputBuffer"); return -1; }
-static int     AMediaCodec_flush(void) { NOTSUP("AMediaCodec_flush"); return AMEDIA_ERROR_UNSUPPORTED; }
-static void*   AMediaCodec_getInputBuffer(void) { NOTSUP("AMediaCodec_getInputBuffer"); return NULL; }
-static void*   AMediaCodec_getOutputBuffer(void) { NOTSUP("AMediaCodec_getOutputBuffer"); return NULL; }
-static void*   AMediaCodec_getOutputFormat(void) { NOTSUP("AMediaCodec_getOutputFormat"); return NULL; }
-static int     AMediaCodec_queueInputBuffer(void) { NOTSUP("AMediaCodec_queueInputBuffer"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaCodec_releaseOutputBuffer(void) { NOTSUP("AMediaCodec_releaseOutputBuffer"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaCodec_setOutputSurface(void) { NOTSUP("AMediaCodec_setOutputSurface"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaCodec_start(void) { NOTSUP("AMediaCodec_start"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaCodec_stop(void) { NOTSUP("AMediaCodec_stop"); return AMEDIA_ERROR_UNSUPPORTED; }
-static void    AMediaDataSource_delete(void) { NOTSUP("AMediaDataSource_delete"); }
-static void*   AMediaDataSource_new(void) { NOTSUP("AMediaDataSource_new"); return NULL; }
-static void    AMediaDataSource_setClose(void) { NOTSUP("AMediaDataSource_setClose"); }
-static void    AMediaDataSource_setGetSize(void) { NOTSUP("AMediaDataSource_setGetSize"); }
-static void    AMediaDataSource_setReadAt(void) { NOTSUP("AMediaDataSource_setReadAt"); }
-static void    AMediaDataSource_setUserdata(void) { NOTSUP("AMediaDataSource_setUserdata"); }
-static bool    AMediaExtractor_advance(void) { NOTSUP("AMediaExtractor_advance"); return false; }
-static void    AMediaExtractor_delete(void) { NOTSUP("AMediaExtractor_delete"); }
-static int64_t AMediaExtractor_getSampleTime(void) { NOTSUP("AMediaExtractor_getSampleTime"); return -1; }
-static size_t  AMediaExtractor_getSampleTrackIndex(void) { NOTSUP("AMediaExtractor_getSampleTrackIndex"); return 0; }
-static size_t  AMediaExtractor_getTrackCount(void) { NOTSUP("AMediaExtractor_getTrackCount"); return 0; }
-static void*   AMediaExtractor_getTrackFormat(void) { NOTSUP("AMediaExtractor_getTrackFormat"); return NULL; }
-static void*   AMediaExtractor_new(void) { NOTSUP("AMediaExtractor_new"); return NULL; }
-static int     AMediaExtractor_readSampleData(void) { NOTSUP("AMediaExtractor_readSampleData"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaExtractor_seekTo(void) { NOTSUP("AMediaExtractor_seekTo"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaExtractor_selectTrack(void) { NOTSUP("AMediaExtractor_selectTrack"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaExtractor_setDataSource(void) { NOTSUP("AMediaExtractor_setDataSource"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaExtractor_setDataSourceCustom(void) { NOTSUP("AMediaExtractor_setDataSourceCustom"); return AMEDIA_ERROR_UNSUPPORTED; }
-static int     AMediaExtractor_setDataSourceFd(void) { NOTSUP("AMediaExtractor_setDataSourceFd"); return AMEDIA_ERROR_UNSUPPORTED; }
-static void    AMediaFormat_delete(void) { NOTSUP("AMediaFormat_delete"); }
-static bool    AMediaFormat_getFloat(void) { NOTSUP("AMediaFormat_getFloat"); return false; }
-static bool    AMediaFormat_getInt32(void) { NOTSUP("AMediaFormat_getInt32"); return false; }
-static bool    AMediaFormat_getInt64(void) { NOTSUP("AMediaFormat_getInt64"); return false; }
-static bool    AMediaFormat_getString(void) { NOTSUP("AMediaFormat_getString"); return false; }
-static void    AMediaFormat_setInt32(void) { NOTSUP("AMediaFormat_setInt32"); }
+/* MediaNDK entry points are implemented in media_ndk.c. */
 
 /* ---- AImageReader + AHardwareBuffer (camera path -- 0 uses in game code) - */
 static void    AHardwareBuffer_acquire(void) { NOTSUP("AHardwareBuffer_acquire"); }

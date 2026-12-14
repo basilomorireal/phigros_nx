@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdarg.h>
+#include "video_surface.h"
 #include <string.h>
 #include <strings.h>
 #include <malloc.h>
@@ -696,7 +697,7 @@ static int ftruncate_stub(int fd, long len) {
 static int fsync_stub(int fd) { (void)fd; return 0; }
 static int dup2_stub(int a, int b) { (void)a; return b; }
 extern long rc_pread_pub(int fd, void *buf, size_t count, unsigned long long off);
-static long pread_impl(int fd, void *buf, size_t n, long off) {
+long nx_media_pread(int fd, void *buf, size_t n, long off) {
   { long got = rc_pread_pub(fd, buf, n, (unsigned long long)off);
     if (got >= 0) return got; }
   long cur = lseek(fd, 0, SEEK_CUR);
@@ -1039,6 +1040,7 @@ volatile u64 g_swap_enter_tick = 0;
 extern void android_native_draw_cursor(void);   /* docked cursor overlay (android_native_unity.c) */
 
 static EGLBoolean egl_SwapBuffers_log(EGLDisplay d, EGLSurface s) {
+  nx_video_gl_collect();
   g_swap_count++;
   int trace = PHI_RUNTIME_DIAGNOSTICS && ((g_swap_count <= 3) || (g_swap_count % 120 == 0));   /* boot + heartbeat */
   if (trace) {
@@ -1355,7 +1357,7 @@ DynLibFunction dynlib_functions[] = {
   { "open", (uintptr_t)&open_fake }, { "openat", (uintptr_t)&openat_fake },
   { "close", (uintptr_t)&close_fake }, { "read", (uintptr_t)&read_fake },
   { "write", (uintptr_t)&write_fake }, { "pwrite", (uintptr_t)&pwrite_impl },
-  { "pread", (uintptr_t)&pread_impl },
+  { "pread", (uintptr_t)&nx_media_pread },
   { "lseek", (uintptr_t)&z_lseek }, { "pipe", (uintptr_t)&pipe_fake },
   { "poll", (uintptr_t)&poll_fake }, { "select", (uintptr_t)&select_fake },
   { "dup2", (uintptr_t)&dup2_stub }, { "fcntl", (uintptr_t)&fcntl_stub },

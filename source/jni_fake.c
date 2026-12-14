@@ -21,6 +21,7 @@
 #include "data.h"
 #include "text2bitmap.h"
 #include "movie_player.h"
+#include "video_surface.h"
 #include "editbox.h"
 #include "android_native_unity.h"
 #include "jni_unimpl.h"
@@ -81,7 +82,8 @@ static int nx_tag_known(uint32_t t) {
          t == TAG_PRIARR || t == TAG_ID     || t == TAG_CLASS  ||
          t == BITMAP_TAG ||
          t == 0x554a4831u /* UJ_TAG 'UJH1' unity_jni.c   */ ||
-         t == 0x55494531u /* UI_TAG 'UIE1' unity_input.c */;
+         t == 0x55494531u /* UI_TAG 'UIE1' unity_input.c */ ||
+         t == NX_VIDEO_JAVA_TAG;
 }
 
 /* Warn about a reference we could not identify.
@@ -227,9 +229,12 @@ static void free_ref(void *ref) {
     case TAG_PRIARR: { FakePriArray *a = ref; void *d = a->data;
                        a->tag = 0; a->data = NULL; a->len = 0; free(d); free(a); break; }
     case TAG_OBJARR: { FakeObjArray *a = ref; void **it = a->items;
+                       for (int i = 0; it && i < a->len; ++i)
+                         if (nx_video_java_class(it[i])) nx_video_java_release(it[i]);
                        a->tag = 0; a->items = NULL; a->len = 0; free(it); free(a); break; }
     case TAG_OBJECT: *(volatile uint32_t *)ref = 0; free(ref); break;
     case BITMAP_TAG: text2bitmap_free((FakeBitmap *)ref); break;
+    case NX_VIDEO_JAVA_TAG: nx_video_java_release(ref); break;
     default: break; // TAG_ID / TAG_CLASS are pooled
   }
 }
@@ -832,6 +837,37 @@ static void proxy_invoke(void *proxy, void *cls, void *method, void *args) {
 static void proxy_run_runnable(void *runnable) {
   proxy_invoke(runnable, intern_class("java/lang/Runnable"), get_id("java/lang/Runnable", "run", "()V"), (void *)0);
 }
+typedef struct { void *listener, *texture; } VideoNotification;
+static int runq_post(void *obj, int kind);
+static void deliver_video_frame(VideoNotification *event) {
+  void *listener = event->listener, *texture = event->texture;
+  uint64_t released = 1;
+  nx_video_java_int(texture, "isReleased", &released);
+  if (released) goto done;
+  if (!proxy_ptr_of(listener)) {
+    static int warned;
+    if (!warned) { warned = 1; debugLogNote("[video] frame listener is not a captured Unity proxy: %p\n", listener); }
+    goto done;
+  }
+  void *args = j_NewObjectArray(fake_env, 1, NULL, texture);
+  if (!args) goto done;
+  const char *cls = "android/graphics/SurfaceTexture$OnFrameAvailableListener";
+  proxy_invoke(listener, intern_class(cls), get_id(cls, "onFrameAvailable",
+               "(Landroid/graphics/SurfaceTexture;)V"), args);
+  delete_local(args);
+done:
+  nx_video_java_release(texture);
+  free(event);
+}
+void jni_video_frame_available(void *listener, void *texture) {
+  VideoNotification *event = malloc(sizeof *event);
+  if (!event) { debugLogNote("[video] cannot allocate frame notification\n"); return; }
+  event->listener = listener; event->texture = texture;
+  nx_video_java_retain(texture);
+  /* SurfaceTexture normally delivers through a Looper. Reuse the existing UI
+   * drainer, not JNI local-frame operations on a new decoder thread. */
+  if (!runq_post(event,2)) { nx_video_java_release(texture); free(event); }
+}
 /* Message.sendToTarget(): the factory's HandlerThread never pumps its Looper, so the
    message is never delivered to callback.handleMessage(msg). Deliver it ourselves to
    the most-recently created proxy (the Handler$Callback the factory just built). */
@@ -917,18 +953,34 @@ static void run_drain_thread(void *arg) {
     }
     void *fcb = g_frame_cb; g_frame_cb = 0;   /* one-shot: doFrame re-registers */
     mutexUnlock(&g_runq_lk);
-    if (have) { if (k == 0) proxy_run_runnable(o); else handler_deliver_message(o); }
+    if (have) {
+      if (k == 0) proxy_run_runnable(o);
+      else if (k == 2) deliver_video_frame(o);
+      else handler_deliver_message(o);
+    }
     if (fcb) deliver_doframe(fcb);
   }
 }
 static Thread g_runq_thr;
-static void runq_post(void *obj, int kind) {
-  if (!obj) return;
+static int runq_post(void *obj, int kind) {
+  if (!obj) return 0;
   mutexLock(&g_runq_lk);
   if (!g_runq_started) {
     g_runq_started = 1;
-    if (R_SUCCEEDED(threadCreate(&g_runq_thr, run_drain_thread, NULL, NULL, 0x8000, 0x2C, -2)))
-      threadStart(&g_runq_thr);
+    Result rc = threadCreate(&g_runq_thr, run_drain_thread, NULL, NULL, 0x8000, 0x2C, -2);
+    if (R_SUCCEEDED(rc)) {
+      rc = threadStart(&g_runq_thr);
+      if (R_FAILED(rc)) {
+        Result close_rc = threadClose(&g_runq_thr);
+        if (R_FAILED(close_rc)) debugLogNote("[runq] cannot close failed drainer: 0x%x\n",close_rc);
+      }
+    }
+    if (R_FAILED(rc)) {
+      g_runq_started = 0;
+      mutexUnlock(&g_runq_lk);
+      debugLogNote("[runq] cannot start UI drainer: 0x%x\n",rc);
+      return 0;
+    }
   }
   int nt = (g_runq_tail + 1) % RUNQ_N;
   /* Full: wait for the drain thread to free a slot rather than discard the
@@ -942,7 +994,8 @@ static void runq_post(void *obj, int kind) {
       nt = (g_runq_tail + 1) % RUNQ_N;
     }
   }
-  if (nt != g_runq_head) {
+  int queued = nt != g_runq_head;
+  if (queued) {
     g_runq[g_runq_tail] = obj; g_runq_kind[g_runq_tail] = kind; g_runq_tail = nt;
     unsigned depth = (unsigned)((g_runq_tail - g_runq_head + RUNQ_N) % RUNQ_N);
     if (depth > g_runq_hiwater) g_runq_hiwater = depth;
@@ -955,10 +1008,12 @@ static void runq_post(void *obj, int kind) {
       debugPrintf("[runq] *** DROPPED a %s after waiting -- queue full (%d). "
                   "The game posted work that will NEVER run; expect a screen "
                   "that displays but is empty. ***\n",
-                  kind == 0 ? "Runnable" : "Message", RUNQ_N); }
+                  kind == 0 ? "Runnable" : kind == 2 ? "VideoFrame" : "Message", RUNQ_N); }
+    if (kind == 2) debugLogNote("[video] frame notification queue full\n");
   }
   condvarWakeOne(&g_runq_cv);
   mutexUnlock(&g_runq_lk);
+  return queued;
 }
 static void post_runnable(void *runnable) { runq_post(runnable, 0); }
 static void post_message(void) { runq_post(g_last_proxy, 1); }
@@ -1739,6 +1794,8 @@ static void *dispatch_object(void *recv, const FakeID *id, va_list va) {
   return (is_t2b(id->cls) || wants_bitmap) ? t2b_object(id, va) : act_object(id, va);
 }
 static juint dispatch_int(void *recv, const FakeID *id, va_list va) {
+  uint64_t video_value;
+  if (nx_video_java_int(recv, id->name, &video_value)) return video_value;
   jni_approx_arm();
   log_app_upcall(id);
   // java.lang.String instance methods reached via CallIntMethod (Unity's
@@ -1787,6 +1844,7 @@ static float dispatch_float(void *recv, const FakeID *id, va_list va) {
   return act_float(id, va);
 }
 static void dispatch_void(void *recv, const FakeID *id, va_list va) {
+  if (nx_video_java_void(recv, id->name, va)) return;
   jni_approx_arm();
   log_app_upcall(id);
   if (name_has(id->cls, "FMODAudioDevice")) {
@@ -1816,6 +1874,8 @@ static void *j_FindClass(void *env, const char *name) {
 }
 static void *j_GetObjectClass(void *env, void *obj) {
   (void)env;
+  const char *video_class = nx_video_java_class(obj);
+  if (video_class) return intern_class(video_class);
   if (obj && nx_tag_of(obj) == BITMAP_TAG) return intern_class("android/graphics/Bitmap");
   uintptr_t receiver = (uintptr_t)obj, objects = (uintptr_t)iobj_pool;
   if (receiver >= objects && receiver - objects < (size_t)iobj_count * sizeof(FakeObject) &&
@@ -1840,6 +1900,11 @@ static void *j_GetFieldID(void *env, void *cls, const char *name, const char *si
  * unaffected (still a labelled object). */
 static void *new_object_dispatch(void *cls, void *mid, void *first_arg) {
   const char *cn = class_name_of(cls);
+  if (cn && (!strcmp(cn,"android/graphics/SurfaceTexture") || !strcmp(cn,"android/view/Surface"))) {
+    void *obj = nx_video_java_new(cn, first_arg);
+    if (obj) reg_local(obj);
+    return obj;
+  }
   if (cn && strstr(cn, "java/lang/String")) {
     FakeID *m = mid;
     if (m && strstr(m->sig, "[B")) {              /* String([B...) */
@@ -1864,6 +1929,7 @@ static void *j_NewObjectV(void *env, void *cls, void *mid, va_list va) {
 
 static void *j_NewGlobalRef(void *env, void *obj) {
   (void)env;
+  if (nx_video_java_class(obj)) { nx_video_java_retain(obj); return obj; }
   mutexLock(&locals_lock);
   for (int i = locals_top - 1; i >= 0; i--)
     if (locals[i] == obj) { locals[i] = locals[--locals_top]; break; }
@@ -1872,7 +1938,11 @@ static void *j_NewGlobalRef(void *env, void *obj) {
 }
 static void j_DeleteGlobalRef(void *env, void *obj) { (void)env; free_ref(obj); }
 static void j_DeleteLocalRef(void *env, void *obj) { (void)env; delete_local(obj); }
-static void *j_NewLocalRef(void *env, void *obj) { (void)env; return obj; }
+static void *j_NewLocalRef(void *env, void *obj) {
+  (void)env;
+  if (nx_video_java_class(obj)) { nx_video_java_retain(obj); reg_local(obj); }
+  return obj;
+}
 static juint j_IsSameObject(void *env, void *a, void *b) { (void)env; return a == b; }
 
 /* IsInstanceOf (slot 32). The unimpl stub returned 0 (false), trapping the game
@@ -2300,7 +2370,10 @@ static void *j_NewObjectArray(void *env, int len, void *cls, void *init) {
   a->items = calloc((size_t)(len ? len : 1), sizeof(void *));
   if (!a->items) { free(a); return NULL; }
   a->len = len;
-  for (int i = 0; i < len; i++) a->items[i] = init;
+  for (int i = 0; i < len; i++) {
+    a->items[i] = init;
+    if (nx_video_java_class(init)) nx_video_java_retain(init);
+  }
   a->tag = TAG_OBJARR;           /* last: never publish a half-built array */
   return reg_local(a);
 }
@@ -2363,6 +2436,7 @@ static void *j_GetObjectArrayElement(void *env, void *arr, int i) {
   void *v = it[i];
   /* Do not hand poison back AS a jobject -- the caller will dereference it. */
   if (v && (((uintptr_t)v & 3u) || (uintptr_t)v < 0x1000u)) return NULL;
+  if (nx_video_java_class(v)) { nx_video_java_retain(v); return reg_local(v); }
   return v;
 }
 static void j_SetObjectArrayElement(void *env, void *arr, int i, void *val) {
@@ -2371,7 +2445,11 @@ static void j_SetObjectArrayElement(void *env, void *arr, int i, void *val) {
    * WRITES through the pointer, so a stale items[] would corrupt whatever now
    * owns that memory rather than just returning a bad value. */
   void **it = objarr_items(arr, i);
-  if (it) it[i] = val;
+  if (it) {
+    if (nx_video_java_class(val)) nx_video_java_retain(val);
+    void *old = it[i]; it[i] = val;
+    if (nx_video_java_class(old)) nx_video_java_release(old);
+  }
 }
 
 /* Round 145. Never return NULL from here.
@@ -2936,6 +3014,14 @@ void *jni_bytearray_data(void *arr, int *len_out) {
   }
   if (len_out) *len_out = 0;
   return NULL;
+}
+float *jni_floatarray_data(void *arr, int *len_out) {
+  FakePriArray *a = arr;
+  if (!a || nx_tag_of(a) != TAG_PRIARR || a->elem_size != sizeof(float)) {
+    if (len_out) *len_out = 0;
+    return NULL;
+  }
+  return jni_bytearray_data(arr, len_out);
 }
 const char *jni_string_utf(void *jstr) {
   FakeString *s = jstr;

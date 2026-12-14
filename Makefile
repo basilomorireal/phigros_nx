@@ -20,7 +20,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET    := phigros_nx
 APP_TITLE := Phigros
 APP_AUTHOR := noelle
-APP_VERSION := 4.1.0.1-stab2
+APP_VERSION := 4.1.0.1-video1
 APP_ICON  := $(TOPDIR)/icon.jpg
 export APP_TITLE APP_AUTHOR APP_VERSION APP_ICON
 BUILD     := build
@@ -39,7 +39,8 @@ LDFLAGS  = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $
 
 # mesa GLES3 + EGL + nouveau, SDL2 for window/HID/audio, libpng for the optional
 # cursor.png (nx_pointer.c), zlib. -lpng must precede -lz: libpng calls into it.
-LIBS := -lSDL2 -lGLESv2 -lEGL -lglapi -ldrm_nouveau -lpng -lz -lnx -lm
+MEDIA_LIBS := $(shell $(PORTLIBS)/bin/aarch64-none-elf-pkg-config --static --libs libavformat libavcodec libswscale libswresample)
+LIBS := $(MEDIA_LIBS) -lSDL2 -lGLESv2 -lEGL -lglapi -ldrm_nouveau -lpng -lz -lnx -lm
 
 LIBDIRS := $(PORTLIBS) $(LIBNX)
 

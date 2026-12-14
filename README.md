@@ -8,6 +8,8 @@ Based on [6eone6/phigros_nx_cn](https://github.com/6eone6/phigros_nx_cn), which 
 
 ## Status
 
+**Video development branch:** `4.1.0.1-video1` adds an experimental H.264/AAC playback adapter. It has not been validated on Switch hardware. See [video development and test instructions](docs/video-playback.md) and [third-party licensing](THIRD_PARTY.md) before building or distributing it.
+
 The baseline is **4.1.0.1-stab2**, previously distributed for testing as **crash-test 2**. The tester reports working pack cards, resolved menu lag, and no crash during their latest test. This remains an experimental community port.
 
 The development machine passes the Switch cross-build, binary verification, and 13 host tests. Broader hardware compatibility, extended-session reliability, and sleep/resume remain unverified. Story CG / Unity VideoPlayer is unsupported. An encrypted Chapter 9 bundle has produced a PKCS7 padding error; related content is not validated.
@@ -36,7 +38,7 @@ Game files belong outside version control; the example `Phigros APK/` directory 
 
 ## Build
 
-Requirements: devkitPro, devkitA64, libnx, and the Switch SDL2, Mesa, libdrm_nouveau, libpng, and zlib packages. The tested toolchain uses devkitA64 r30 and libnx 4.12.0. Configure `DEVKITPRO` for your installation.
+Requirements: devkitPro, devkitA64, libnx, and the Switch SDL2, Mesa, libdrm_nouveau, libpng, and zlib packages. This video development branch additionally requires `switch-ffmpeg` and its dependencies. The tested toolchain uses devkitA64 r30 and libnx 4.12.0. Configure `DEVKITPRO` for your installation.
 
 From a devkitPro shell:
 
@@ -50,7 +52,7 @@ For Windows MSYS2 projects in a path containing spaces:
 make -j2 'CURDIR=$(shell cygpath -ams .)'
 ```
 
-Output: `phigros_nx.nro`. This source retains the tested `4.1.0.1-stab2` application version.
+Output: `phigros_nx.nro`. This development branch builds `4.1.0.1-video1`; the previously tested baseline is `4.1.0.1-stab2`.
 
 ## Install and run
 
@@ -79,7 +81,7 @@ python -m unittest discover -s tools -p 'test_*.py'
 python tools/verify_global_4_1_0_1.py "Phigros APK/staged-global-4.1.0.1"
 ```
 
-Two native host regression tests use an existing MSVC installation and skip on machines without it. See the [porting notes](docs/global-4.1.0.1-porting.md) for implementation details and validation limits. Internal offsets must not be reused with another game build.
+Native host regression tests use an existing MSVC installation and skip on machines without it. The video branch adds checks for bounded media reads, decoder queues, surface ownership and deferred frame notifications. See the [porting notes](docs/global-4.1.0.1-porting.md) for implementation details and validation limits. Internal offsets must not be reused with another game build.
 
 ## Credits and license
 

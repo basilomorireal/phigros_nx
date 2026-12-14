@@ -26,6 +26,7 @@
 #include <GLES3/gl3.h> /* docked cursor overlay */
 #include "util.h"   /* debugPrintf */
 #include "config.h" /* screen_width / screen_height */
+#include "video_surface.h"
 
 #ifndef AWINDOW_FORMAT_RGBA_8888
 #define AWINDOW_FORMAT_RGBA_8888 1
@@ -93,16 +94,25 @@ ANativeWindow *android_native_window(void){
   nx_window_set_geom(w, g_w, g_h);
   return (ANativeWindow *)w;
 }
-void     ANativeWindow_acquire(ANativeWindow *w){ (void)w; }                 /* singleton: refcount no-op */
-void     ANativeWindow_release(ANativeWindow *w){ (void)w; }
+void     ANativeWindow_acquire(ANativeWindow *w){ if (nx_video_surface_valid(w)) nx_video_surface_retain(w); }
+void     ANativeWindow_release(ANativeWindow *w){ if (nx_video_surface_valid(w)) nx_video_surface_release(w); }
 ANativeWindow *ANativeWindow_fromSurface(void *env, void *surface){
-  (void)env; (void)surface; return android_native_window();               /* one surface == our window */
+  (void)env;
+  if (nx_video_java_class(surface)) return nx_video_window_from_java(surface);
+  return android_native_window();
 }
-int32_t  ANativeWindow_getWidth (ANativeWindow *w){ (void)w; return (int32_t)g_w; }
-int32_t  ANativeWindow_getHeight(ANativeWindow *w){ (void)w; return (int32_t)g_h; }
+int32_t  ANativeWindow_getWidth (ANativeWindow *w){
+  int width; if (nx_video_surface_valid(w)) { nx_video_surface_dimensions(w,&width,NULL); return width; }
+  return (int32_t)g_w;
+}
+int32_t  ANativeWindow_getHeight(ANativeWindow *w){
+  int height; if (nx_video_surface_valid(w)) { nx_video_surface_dimensions(w,NULL,&height); return height; }
+  return (int32_t)g_h;
+}
 int32_t  ANativeWindow_getFormat(ANativeWindow *w){ (void)w; return AWINDOW_FORMAT_RGBA_8888; }
 int32_t  ANativeWindow_setBuffersGeometry(ANativeWindow *w, int32_t width, int32_t height, int32_t format){
   (void)format;
+  if (nx_video_surface_valid(w)) return 0;
   /* The NX window is a FIXED-SIZE display. Resizing the real window to a
    * non-native size (e.g. the game's saved 640x1137 low-res, applied EARLY at
    * startup when Unity knows it from PlayerPrefs) makes mesa build a 640x1137

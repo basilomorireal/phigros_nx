@@ -51,7 +51,7 @@ static const unity_jni_class UNITY_JNI_CLASSES[] = {
   { "android/graphics/Bitmap",              JNI_STUB, NULL },
   { "android/graphics/Bitmap$Config",       JNI_STUB, NULL },
   { "android/graphics/Rect",                JNI_STUB, NULL },
-  { "android/graphics/SurfaceTexture",      JNI_STUB, "no external/video textures" },
+  { "android/graphics/SurfaceTexture",      JNI_IMPLEMENT, "video_surface.c: per-instance external video texture" },
   { "com/unity3d/player/AudioVolumeHandler",JNI_STUB, NULL },
   { "com/unity3d/player/Camera2Wrapper",    JNI_STUB, "no camera" },
   { "com/unity3d/player/GoogleARCoreApi",   JNI_STUB, "no ARCore" },

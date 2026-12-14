@@ -71,6 +71,7 @@ int       unity_isinstance (void *obj, const char *clazz); /* 1/0 for boxed, -1 
 extern void       *jni_make_string(const char *utf);
 extern void       *jni_make_object(const char *label);
 extern void       *jni_bytearray_data(void *arr, int *len_out);
+extern float      *jni_floatarray_data(void *arr, int *len_out);
 extern const char *jni_string_utf(void *jstr);
 
 /* PlayerPrefs write-back. apply() is deferred (Android semantics); call tick()
