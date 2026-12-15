@@ -20,7 +20,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET    := phigros_nx
 APP_TITLE := Phigros
 APP_AUTHOR := noelle
-APP_VERSION := 4.1.0.1-video8
+APP_VERSION := 4.1.0.1-video14
 APP_ICON  := $(TOPDIR)/icon.jpg
 export APP_TITLE APP_AUTHOR APP_VERSION APP_ICON
 BUILD     := build

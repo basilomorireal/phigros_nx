@@ -812,18 +812,61 @@ extern int AndroidBitmap_unlockPixels(void *, void *);
 // Android's GL driver tolerated it; mesa's stricter GLSL ES compiler rejects it,
 // which kills the offscreen->screen copy and leaves the panel black. Inject the
 // missing declaration at upload time.
-static char *shader_fixups(const char *src) {
-  const char *find = "monoCol = vec3";
-  char *pos = strstr(src, find);
-  if (!pos) return NULL;
-  const char *repl = "vec3 monoCol = vec3";
-  const size_t pre = (size_t)(pos - src), flen = strlen(find), rlen = strlen(repl);
-  char *out = malloc(strlen(src) + (rlen - flen) + 1);
+static char *replace_substr_all(const char *src, const char *find, const char *repl) {
+  if (!src || !find || !*find) return NULL;
+  const size_t flen = strlen(find), rlen = strlen(repl);
+  size_t count = 0;
+  for (const char *p = src; (p = strstr(p, find)) != NULL; p += flen) count++;
+  if (!count) return NULL;
+  size_t slen = strlen(src);
+  size_t out_len = slen + count * (rlen > flen ? rlen - flen : 0);
+  char *out = malloc(out_len + 1);
   if (!out) return NULL;
-  memcpy(out, src, pre);
-  memcpy(out + pre, repl, rlen);
-  strcpy(out + pre + rlen, pos + flen);
+  const char *p = src;
+  char *dst = out;
+  for (const char *hit; (hit = strstr(p, find)) != NULL; p = hit + flen) {
+    size_t pre = (size_t)(hit - p);
+    memcpy(dst, p, pre); dst += pre;
+    memcpy(dst, repl, rlen); dst += rlen;
+  }
+  strcpy(dst, p);
   return out;
+}
+
+static char *shader_fixups(const char *src) {
+  static const struct { const char *find, *repl; } rules[] = {
+    { "monoCol = vec3", "vec3 monoCol = vec3" },
+    { "#extension GL_OES_EGL_image_external", "// #extension GL_OES_EGL_image_external" },
+    { "samplerExternalOES", "sampler2D" },
+  };
+  char *cur = NULL;
+  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+    char *next = replace_substr_all(cur ? cur : src, rules[i].find, rules[i].repl);
+    if (next) { free(cur); cur = next; }
+  }
+  return cur;
+}
+
+/* Switch Mesa does not enable EGL_KHR_image_base, so EGLImage-backed external
+ * video textures fail with eglGetError()==EGL_SUCCESS. Route Unity's
+ * GL_TEXTURE_EXTERNAL_OES binds/params to GL_TEXTURE_2D so video_surface.c
+ * can upload frames directly to s->texture and sampler2D shaders sample it. */
+#define NX_GL_TEXTURE_EXTERNAL_OES         0x8D65u
+#define NX_GL_TEXTURE_BINDING_EXTERNAL_OES 0x8D67u
+static GLenum map_ext_target(GLenum target) {
+  return target == NX_GL_TEXTURE_EXTERNAL_OES ? GL_TEXTURE_2D : target;
+}
+static void gl_BindTexture_ext(GLenum target, GLuint texture) {
+  glBindTexture(map_ext_target(target), texture);
+}
+static void gl_TexParameteri_ext(GLenum target, GLenum pname, GLint param) {
+  glTexParameteri(map_ext_target(target), pname, param);
+}
+static void gl_TexParameterf_ext(GLenum target, GLenum pname, GLfloat param) {
+  glTexParameterf(map_ext_target(target), pname, param);
+}
+static void gl_GetIntegerv_ext(GLenum pname, GLint *data) {
+  glGetIntegerv(pname == NX_GL_TEXTURE_BINDING_EXTERNAL_OES ? GL_TEXTURE_BINDING_2D : pname, data);
 }
 static void gl_ShaderSource_log(GLuint sh, GLsizei count, const GLchar *const *strs, const GLint *lens) {
   size_t total = 0;
@@ -1473,7 +1516,7 @@ DynLibFunction dynlib_functions[] = {
   { "glTexImage2D", (uintptr_t)&gl_TexImage2D_log },
   { "glTexStorage2D", (uintptr_t)&gl_TexStorage2D_log },
   { "glFramebufferTexture2D", (uintptr_t)&gl_FramebufferTexture2D_log },
-  { "glBindRenderbuffer", (uintptr_t)&glBindRenderbuffer }, { "glBindTexture", (uintptr_t)&glBindTexture },
+  { "glBindRenderbuffer", (uintptr_t)&glBindRenderbuffer }, { "glBindTexture", (uintptr_t)&gl_BindTexture_ext },
   { "glBlendEquationSeparate", (uintptr_t)&glBlendEquationSeparate }, { "glBlendFunc", (uintptr_t)&glBlendFunc },
   { "glBufferData", (uintptr_t)&glBufferData }, { "glClear", (uintptr_t)&glClear },
   { "glClearColor", (uintptr_t)&glClearColor }, { "glClearDepthf", (uintptr_t)&glClearDepthf },
@@ -1492,14 +1535,14 @@ DynLibFunction dynlib_functions[] = {
    { "glGenBuffers", (uintptr_t)&glGenBuffers },
   { "glGenFramebuffers", (uintptr_t)&glGenFramebuffers }, { "glGenRenderbuffers", (uintptr_t)&glGenRenderbuffers },
   { "glGenTextures", (uintptr_t)&glGenTextures }, { "glGetAttribLocation", (uintptr_t)&glGetAttribLocation },
-  { "glGetError", (uintptr_t)&glGetError }, { "glGetProgramiv", (uintptr_t)&glGetProgramiv },
+  { "glGetError", (uintptr_t)&glGetError }, { "glGetIntegerv", (uintptr_t)&gl_GetIntegerv_ext }, { "glGetProgramiv", (uintptr_t)&glGetProgramiv },
   { "glGetShaderiv", (uintptr_t)&glGetShaderiv }, { "glGetUniformLocation", (uintptr_t)&glGetUniformLocation },
   { "glLinkProgram", (uintptr_t)&glLinkProgram }, { "glPixelStorei", (uintptr_t)&glPixelStorei },
   { "glPolygonOffset", (uintptr_t)&glPolygonOffset }, { "glReadPixels", (uintptr_t)&glReadPixels },
   { "glRenderbufferStorage", (uintptr_t)&gl_RenderbufferStorage_log }, { "glScissor", (uintptr_t)&glScissor },
   { "glShaderSource", (uintptr_t)&gl_ShaderSource_log }, { "glStencilFunc", (uintptr_t)&glStencilFunc },
   { "glStencilMask", (uintptr_t)&glStencilMask }, { "glStencilOp", (uintptr_t)&glStencilOp },
-  { "glTexParameteri", (uintptr_t)&glTexParameteri },
+  { "glTexParameterf", (uintptr_t)&gl_TexParameterf_ext }, { "glTexParameteri", (uintptr_t)&gl_TexParameteri_ext },
   { "glTexSubImage2D", (uintptr_t)&glTexSubImage2D }, { "glUniform1fv", (uintptr_t)&glUniform1fv },
   { "glUniform1i", (uintptr_t)&glUniform1i }, { "glUniform2fv", (uintptr_t)&glUniform2fv },
   { "glUniform3fv", (uintptr_t)&glUniform3fv }, { "glUniform4fv", (uintptr_t)&glUniform4fv },

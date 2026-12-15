@@ -47,7 +47,7 @@ typedef struct {
  void *ctx,*resample,*lock,*surface; AVPacket *pending; AVFrame *frame,*cpu;
  void *device,*scale;
  uint8_t *input; size_t output_size; int started,input_owned,output_owned,frame_ready,format_changed;
- int eos_sent,eos_received,pending_eos; int64_t output_pts;
+ int eos_sent,eos_received,pending_eos; int64_t output_pts,eos_pts;
  unsigned packets,frames;int output_polled;
  unsigned format_requests,releases,handoffs;
  int id;
@@ -120,10 +120,10 @@ int main(void) {
  c.surface=&c;if(AMediaCodec_releaseOutputBuffer(&c,0,1) || presents!=1 || notifies!=1 || refs) return 8;
  if(AMediaCodec_dequeueInputBuffer(&c,0)!=0 || AMediaCodec_queueInputBuffer(&c,0,0,0,0,MEDIA_EOS)) return 9;
  receives[2]=0; /* delayed frame must be delivered before the EOS marker */
- if(AMediaCodec_dequeueOutputBuffer(&c,&info,0)!=0 || info.flags || eos_calls) return 10;
+ if(AMediaCodec_dequeueOutputBuffer(&c,&info,0)!=0 || info.flags || info.presentationTimeUs!=123 || eos_calls) return 10;
  if(AMediaCodec_releaseOutputBuffer(&c,0,0)) return 11;
  receives[3]=AVERROR(EAGAIN);receives[4]=AVERROR_EOF;sends[2]=0;
- if(AMediaCodec_dequeueOutputBuffer(&c,&info,0)!=0 || info.flags!=MEDIA_EOS || info.size || eos_calls!=1) return 12;
+ if(AMediaCodec_dequeueOutputBuffer(&c,&info,0)!=0 || info.flags!=MEDIA_EOS || info.size || info.presentationTimeUs!=0 || eos_calls!=1) return 12;
  if(AMediaCodec_releaseOutputBuffer(&c,0,0) || AMediaCodec_dequeueInputBuffer(&c,0)!=-1) return 13;
  if(AMediaCodec_flush(&c) || !flush_calls || c.eos_sent || c.eos_received || c.pending_eos) return 14;
  if(AMediaCodec_dequeueInputBuffer(&c,0)!=0) return 15;
@@ -131,12 +131,12 @@ int main(void) {
  alloc_fail=0;sends[3]=0;if(AMediaCodec_queueInputBuffer(&c,0,0,4,0,0)) return 17;
  if(packet_used || bad_lock || held || refs) return 18;
  /* A format notification cannot consume a frame or claim readiness before decoding. */
- AMediaCodec fresh={0};fresh.ctx=&fresh;fresh.frame=&frame;fresh.started=1;fresh.format_changed=1;
+ AMediaCodec fresh={0};fresh.ctx=&fresh;fresh.frame=&frame;fresh.started=1;fresh.format_changed=1;fresh.frames=299;
  receives[5]=AVERROR(EAGAIN);receives[6]=0;
  if(AMediaCodec_dequeueOutputBuffer(&fresh,&info,0)!=-1 || !fresh.format_changed || fresh.frame_ready) return 19;
  int converted=convert_calls;
  if(AMediaCodec_dequeueOutputBuffer(&fresh,&info,0)!=-2 || fresh.format_changed ||
-    !fresh.frame_ready || fresh.output_owned || convert_calls!=converted+1) return 20;
+    !fresh.frame_ready || fresh.output_owned || fresh.frames!=300 || convert_calls!=converted+1) return 20;
  int received=ri;
  if(AMediaCodec_dequeueOutputBuffer(&fresh,&info,0)!=0 || !fresh.output_owned ||
     convert_calls!=converted+1 || ri!=received || info.size!=6 || info.presentationTimeUs!=123) return 21;

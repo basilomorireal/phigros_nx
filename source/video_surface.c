@@ -218,51 +218,25 @@ static void update_texture(VideoState *s) {
     }
     mutexLock(&s->lock);
     if (!s->pending || s->released || !s->texture) { mutexUnlock(&s->lock); return; }
-    PFNEGLCREATEIMAGEKHRPROC create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
-    PFNEGLDESTROYIMAGEKHRPROC destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
-    if (!create_image || !destroy_image || !image_target) {
-        debugLogNote("[video] EGLImage/external-texture entry points unavailable\n");
-        mutexUnlock(&s->lock); return;
-    }
-    GLint binding, external, alignment, row, skip_rows, skip_pixels, unpack;
+    GLint binding, alignment, row, skip_rows, skip_pixels, unpack;
     glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);
-    glGetIntegerv(EXTERNAL_BINDING,&external);
     glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment); glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row);
     glGetIntegerv(GL_UNPACK_SKIP_ROWS,&skip_rows); glGetIntegerv(GL_UNPACK_SKIP_PIXELS,&skip_pixels);
     glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&unpack);
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
     glPixelStorei(GL_UNPACK_ALIGNMENT,1); glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
     glPixelStorei(GL_UNPACK_SKIP_ROWS,0); glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
-    EGLContext context = eglGetCurrentContext();
-    if (s->gl && s->gl->context != context) {
-        retire_gl(s->gl); s->gl = NULL; s->uploaded_w = s->uploaded_h = 0;
-    }
-    if (!s->gl) {
-        s->gl = calloc(1,sizeof *s->gl);
-        if (s->gl) { s->gl->context = context; glGenTextures(1,&s->gl->backing); }
-    }
-    if (!s->gl || !s->gl->backing) goto restore;
-    glBindTexture(GL_TEXTURE_2D,s->gl->backing);
+    glBindTexture(GL_TEXTURE_2D,s->texture);
     if (s->uploaded_w != s->width || s->uploaded_h != s->height) {
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,s->width,s->height,0,GL_RGBA,GL_UNSIGNED_BYTE,s->pixels);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        const EGLint attrs[] = {EGL_GL_TEXTURE_LEVEL_KHR,0,EGL_IMAGE_PRESERVED_KHR,EGL_TRUE,EGL_NONE};
-        EGLDisplay display = eglGetCurrentDisplay();
-        EGLImageKHR image = create_image(display,context,EGL_GL_TEXTURE_2D_KHR,
-                                    (EGLClientBuffer)(uintptr_t)s->gl->backing,attrs);
-        if (image == EGL_NO_IMAGE_KHR) {
-            debugLogNote("[video] cannot create EGLImage: 0x%x\n",eglGetError()); goto restore;
-        }
-        glBindTexture(EXTERNAL_TEXTURE,s->texture);
-        image_target(EXTERNAL_TEXTURE,(GLeglImageOES)image);
-        GLenum image_error = glGetError();
-        if (!destroy_image(display,image)) debugLogNote("[video] cannot destroy EGLImage handle: 0x%x\n",eglGetError());
-        if (image_error != GL_NO_ERROR) {
-            debugLogNote("[video] cannot bind external image: GL error 0x%x\n",image_error); goto restore;
+        GLenum tex_err = glGetError();
+        if (tex_err != GL_NO_ERROR) {
+            debugLogNote("[video] cannot upload video texture %u: GL error 0x%x\n",s->texture,tex_err);
+            goto restore;
         }
         s->uploaded_w = s->width; s->uploaded_h = s->height;
         debugLogNote("[video] uploaded first/resized texture: %dx%d id=%u\n",s->width,s->height,s->texture);
@@ -271,7 +245,6 @@ static void update_texture(VideoState *s) {
     s->pending = 0;
     wake_producer(s);
 restore:
-    glBindTexture(EXTERNAL_TEXTURE,external);
     glBindTexture(GL_TEXTURE_2D,binding); glBindBuffer(GL_PIXEL_UNPACK_BUFFER,unpack);
     glPixelStorei(GL_UNPACK_ALIGNMENT,alignment); glPixelStorei(GL_UNPACK_ROW_LENGTH,row);
     glPixelStorei(GL_UNPACK_SKIP_ROWS,skip_rows); glPixelStorei(GL_UNPACK_SKIP_PIXELS,skip_pixels);

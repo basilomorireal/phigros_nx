@@ -1,4 +1,62 @@
-# Experimental video playback (video8)
+# Video12 completion diagnostics
+
+Video11 device testing confirms visible, touchable Igallta cutscenes, but no return
+to gameplay. The log ends after one playback instance is deleted; the other has
+no completion record. Video12 preserves playback behavior and logs input EOS,
+backend drain acceptance, output EOS, and progress every 300 decoded frames.
+This distinguishes input starvation, decoder draining, and later Unity completion
+without forcing game progression. The host queue check crosses frame 300 and
+exercises delayed EOS; hardware reproduction is still required.
+
+# Experimental video playback (video10)
+
+## Video10 Handler/Message delivery candidate
+
+Video9 captures both workers waiting at `libunity+0xa91ccc`, reached from
+`0xa930a4` before codec configuration. This is the native surface initialization
+wait. The request at `0xa933ec` sends `obtainMessage(0, playerId, 0)` to
+`VideoDecoderLooper`. Its callback at `0xa92dec` reads the Message's `arg1` to
+find the player, create the output object and signal completion.
+
+The old JNI bridge discarded `arg1`/`arg2`, shared one global `what`, recreated
+an empty Message on delivery, and selected the most recently created proxy as
+the callback. An ID of zero cannot identify the waiting player. Video10 creates
+distinct Handlers and Messages, captures the constructor's callback, preserves
+`what`/`arg1`/`arg2` per Message, and delivers a queue-owned copy to that callback.
+Queue ownership allows native callers to release their Message before delivery.
+The argument array and queued copy are freed on completion and failure paths.
+Message integer field writes also update that specific instance.
+
+The regression check interleaves two handlers/messages, checks both constructor
+argument forms (V and A), distinct player IDs, mutation/release before draining,
+allocation/queue/argument-array failure and cleanup. Supported obtainMessage
+overloads are `()`, `(I)`, and `(III)`; other overloads are reported explicitly.
+Callbacks still use the existing shared drainer rather than separate Java Loopers.
+This fixes a concrete request-delivery mismatch; full playback needs Switch testing.
+
+API reference: [Handler](https://developer.android.com/reference/android/os/Handler),
+[Message](https://developer.android.com/reference/android/os/Message).
+
+## Video9 stalled-setup worker capture
+
+Video8 confirms both clips finish the audio-track setters and FFmpeg returns
+success from rewind. The old seek-complete message preceded packet release, so
+it did not prove the extractor call had returned. Video9 brackets packet release
+and puts the completion marker after it. Bounded post-seek count/format messages
+and decoder creation/configuration stages cover the remaining adapter boundaries.
+
+The existing watchdog tracks frame stalls and filters which threads it snapshots.
+Neither captures a video worker stall while the render loop remains active, and
+its normal output is suppressed in quiet mode. Successful preparation now arms
+a per-worker six-second deadline; playback setup return cancels it. On timeout,
+the watchdog captures that worker once, resumes it before logging, and writes the
+complete buffered stack in bounded quiet-mode notes. It preserves thread names,
+does not force playback readiness, and leaves the normal frame watchdog intact.
+
+The host check covers deadline boundaries, cancellation, single capture, completion
+racing the deadline, a missing registry slot, and lossless bounded snapshot output.
+This build corrects diagnostic coverage; the playback stall itself still requires
+the captured device stack before a behavior change can be justified.
 
 ## Video8 post-probe audio-track setup trace
 

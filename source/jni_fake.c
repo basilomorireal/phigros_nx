@@ -41,6 +41,7 @@ void fmod_audio_start(void); // defined below; launched from FMODAudioDevice.sta
 
 enum {
   TAG_OBJECT = 0x4f424a31, // 'OBJ1'  heap object (freeable)
+  TAG_QUEUED_MSG = 0x514d5331,
   TAG_STRING = 0x53545231, // 'STR1'
   TAG_OBJARR = 0x4f415231, // 'OAR1'
   TAG_PRIARR = 0x50415231, // 'PAR1'
@@ -78,7 +79,7 @@ volatile int jni_quit_requested = 0;
  * rather than by symbol because those headers are not all in scope; if one
  * ever changes, the tag-warn line will name it in ASCII. */
 static int nx_tag_known(uint32_t t) {
-  return t == TAG_OBJECT || t == TAG_STRING || t == TAG_OBJARR ||
+  return t == TAG_QUEUED_MSG || t == TAG_OBJECT || t == TAG_STRING || t == TAG_OBJARR ||
          t == TAG_PRIARR || t == TAG_ID     || t == TAG_CLASS  ||
          t == BITMAP_TAG ||
          t == 0x554a4831u /* UJ_TAG 'UJH1' unity_jni.c   */ ||
@@ -204,6 +205,8 @@ static uint32_t istr_hash(const char *u) {
  * ordering is exactly why the old range test could only cover istr_pool. */
 static int ref_is_pooled(const void *r);
 
+static int queued_message_release(void *ref);
+
 static void free_ref(void *ref) {
   if (!ref)
     return;
@@ -230,8 +233,9 @@ static void free_ref(void *ref) {
                        a->tag = 0; a->data = NULL; a->len = 0; free(d); free(a); break; }
     case TAG_OBJARR: { FakeObjArray *a = ref; void **it = a->items;
                        for (int i = 0; it && i < a->len; ++i)
-                         if (nx_video_java_class(it[i])) nx_video_java_release(it[i]);
+                         if (!queued_message_release(it[i]) && nx_video_java_class(it[i])) nx_video_java_release(it[i]);
                        a->tag = 0; a->items = NULL; a->len = 0; free(it); free(a); break; }
+    case TAG_QUEUED_MSG: queued_message_release(ref); break;
     case TAG_OBJECT: *(volatile uint32_t *)ref = 0; free(ref); break;
     case BITMAP_TAG: text2bitmap_free((FakeBitmap *)ref); break;
     case NX_VIDEO_JAVA_TAG: nx_video_java_release(ref); break;
@@ -782,7 +786,6 @@ static void *j_NewObjectArray(void *env, int len, void *cls, void *init);
 typedef struct { uint32_t tag; uint32_t pad; long long ptr; } FakeProxy;
 static FakeProxy g_proxy_pool[MAX_PROXY_OBJ];
 static int g_proxy_pool_n = 0;
-static FakeProxy *g_last_proxy = 0;
 
 /* Every SHARED reference in this file -- five static pools and three calloc'd
  * singletons. Defined here, below the last of them, so the list cannot be
@@ -815,7 +818,7 @@ static int ref_is_pooled(const void *r) {
 static void *proxy_make(long long ptr) {
   if (g_proxy_pool_n >= MAX_PROXY_OBJ) return jni_make_object("jniproxy");
   FakeProxy *p = &g_proxy_pool[g_proxy_pool_n++];
-  p->tag = TAG_CLASS; p->ptr = ptr; g_last_proxy = p;   /* TAG_CLASS -> free_ref ignores it */
+  p->tag = TAG_CLASS; p->ptr = ptr;   /* TAG_CLASS -> free_ref ignores it */
   return p;
 }
 static long long proxy_ptr_of(void *obj) {
@@ -868,14 +871,115 @@ void jni_video_frame_available(void *listener, void *texture) {
    * drainer, not JNI local-frame operations on a new decoder thread. */
   if (!runq_post(event,2)) { nx_video_java_release(texture); free(event); }
 }
-/* Message.sendToTarget(): the factory's HandlerThread never pumps its Looper, so the
-   message is never delivered to callback.handleMessage(msg). Deliver it ourselves to
-   the most-recently created proxy (the Handler$Callback the factory just built). */
-static void handler_deliver_message(void *callback) {
-  void *msg  = jni_make_object("android/os/Message");
-  void *args = j_NewObjectArray(fake_env, 1, (void *)0, msg);
-  proxy_invoke(callback, intern_class("android/os/Handler$Callback"),
-               get_id("android/os/Handler$Callback", "handleMessage", "(Landroid/os/Message;)Z"), args);
+/* Message.sendToTarget() must preserve its Handler and per-message player ID. */
+typedef struct FakeHandlerMessage {
+  FakeObject object;
+  struct FakeHandlerMessage *next;
+  void *callback;
+  int what, arg1, arg2;
+  unsigned refs;
+} FakeHandlerMessage;
+
+/* Array elements can be opaque handles. Match live Messages by address. */
+static Mutex message_lock;
+static FakeHandlerMessage *live_messages;
+
+static int queued_message_retain(void *ref) {
+  mutexLock(&message_lock);
+  for (FakeHandlerMessage *msg = live_messages; msg; msg = msg->next) {
+    if (msg == ref) {
+      ++msg->refs;
+      mutexUnlock(&message_lock);
+      return 1;
+    }
+  }
+  mutexUnlock(&message_lock);
+  return 0;
+}
+
+static int queued_message_release(void *ref) {
+  mutexLock(&message_lock);
+  for (FakeHandlerMessage **link = &live_messages; *link; link = &(*link)->next) {
+    FakeHandlerMessage *msg = *link;
+    if (msg != ref) continue;
+    int last = --msg->refs == 0;
+    if (last) *link = msg->next;
+    mutexUnlock(&message_lock);
+    if (last) free(msg);
+    return 1;
+  }
+  mutexUnlock(&message_lock);
+  return 0;
+}
+
+static FakeHandlerMessage *handler_data(void *object, const char *label) {
+  uint32_t tag = nx_tag_of(object);
+  if (tag != TAG_OBJECT && tag != TAG_QUEUED_MSG) return NULL;
+  FakeHandlerMessage *data = object;
+  return !strcmp(data->object.label, label) ? data : NULL;
+}
+
+static FakeHandlerMessage *handler_new(const char *label, void *callback) {
+  FakeHandlerMessage *data = calloc(1, sizeof *data);
+  if (!data) return NULL;
+  data->object.tag = TAG_OBJECT;
+  strcpy(data->object.label, label);
+  data->callback = callback;
+  return reg_local(data);
+}
+
+static int *message_word(void *object, const FakeID *field) {
+  FakeHandlerMessage *msg = handler_data(object, "android/os/Message");
+  if (!msg || !field || strcmp(field->cls, "android/os/Message")) return NULL;
+  if (!strcmp(field->name, "what")) return &msg->what;
+  if (!strcmp(field->name, "arg1")) return &msg->arg1;
+  if (!strcmp(field->name, "arg2")) return &msg->arg2;
+  return NULL;
+}
+
+static void *handler_obtain_message(void *receiver, const FakeID *id, va_list va) {
+  FakeHandlerMessage *handler = handler_data(receiver, "android/os/Handler");
+  if (!handler) { debugLogNote("[jni] obtainMessage without a captured Handler\n"); return NULL; }
+  if (strcmp(id->sig, "()Landroid/os/Message;") &&
+      strcmp(id->sig, "(I)Landroid/os/Message;") &&
+      strcmp(id->sig, "(III)Landroid/os/Message;")) {
+    debugLogNote("[jni] unsupported obtainMessage signature: %s\n",id->sig);
+    return NULL;
+  }
+  FakeHandlerMessage *msg = handler_new("android/os/Message", handler->callback);
+  if (!msg) return NULL;
+  if (id->sig[1] == 'I') msg->what = va_arg(va, int);
+  if (id->sig[2] == 'I') { msg->arg1 = va_arg(va, int); msg->arg2 = va_arg(va, int); }
+  return msg;
+}
+
+static void post_message(void *receiver) {
+  FakeHandlerMessage *msg = handler_data(receiver, "android/os/Message");
+  if (!msg || !proxy_ptr_of(msg->callback)) {
+    debugLogNote("[jni] cannot deliver Message without its Handler callback\n"); return;
+  }
+  /* The native caller can release its Message before the drainer runs. */
+  FakeHandlerMessage *copy = malloc(sizeof *copy);
+  if (!copy) { debugLogNote("[jni] cannot allocate queued Message\n"); return; }
+  *copy = *msg;
+  copy->object.tag = TAG_QUEUED_MSG;
+  copy->refs = 1;
+  mutexLock(&message_lock);
+  copy->next = live_messages; live_messages = copy;
+  mutexUnlock(&message_lock);
+  /* shortcut: callbacks share the drainer; add per-Looper queues if affinity is required. */
+  if (!runq_post(copy, 1)) { debugLogNote("[jni] cannot queue Message\n"); queued_message_release(copy); }
+}
+
+static void handler_deliver_message(void *message) {
+  FakeHandlerMessage *msg = message;
+  void *args = j_NewObjectArray(fake_env, 1, NULL, msg);
+  if (args) {
+    proxy_invoke(msg->callback, intern_class("android/os/Handler$Callback"),
+                 get_id("android/os/Handler$Callback", "handleMessage", "(Landroid/os/Message;)Z"), args);
+    delete_local(args);
+  }
+  queued_message_release(msg);
 }
 static uint64_t g_frame_ns = 0;   /* frameTimeNanos for boxed-Long unboxing */
 /* Stage 5: observe the Java/Choreographer clock without changing it. */
@@ -1016,8 +1120,6 @@ static int runq_post(void *obj, int kind) {
   return queued;
 }
 static void post_runnable(void *runnable) { runq_post(runnable, 0); }
-static void post_message(void) { runq_post(g_last_proxy, 1); }
-static int g_msg_what = 0;   /* captured from Handler.obtainMessage(what) for msg.what reads */
 unsigned g_kbd_trace;      /* set when swkbd closes; counts down as we log */
 /* Unity soft-input natives (captured at RegisterNatives, invoked on close). */
 void *g_u_setInputString, *g_u_setInputSel, *g_u_softClosed,
@@ -1235,15 +1337,6 @@ static void *act_object(const FakeID *id, va_list va) {
     void *proxy = proxy_make(ptr);
     debugPrintf("[jni] newInterfaceProxy ptr=%llx -> proxy=%p\n", (unsigned long long)ptr, proxy);
     return proxy;
-  }
-  /* Handler.obtainMessage(what): must return a REAL Message or the game's C++
-   * wrapper null-checks and silently skips msg.sendToTarget() -- the UI-manager
-   * factory then waits forever for handleMessage's side effect. Capture 'what'
-   * so the callback's msg.what field read sees the right value. */
-  if (name_has(id->name, "obtainMessage")) {
-    if (id->sig[1] == 'I') g_msg_what = va_arg(va, int);
-    debugPrintf("[jni] obtainMessage what=%d -> Message\n", g_msg_what);
-    return jni_make_object("android/os/Message");
   }
   if (name_has(id->name, "getLooper") || name_has(id->name, "getMainLooper"))
     return jni_make_object("android/os/Looper");
@@ -1601,7 +1694,6 @@ static void act_void(const FakeID *id, va_list va) {
                   id->cls); }
     return;
   }
-  if (name_has(id->name, "sendToTarget")) { post_message(); return; }
   if (name_has(id->name, "postFrameCallback")) {
     void *cb = va_arg(va, void *);
     mutexLock(&g_runq_lk);
@@ -1667,6 +1759,8 @@ static void log_app_upcall(const FakeID *id) {
 
 static void *j_GetObjectClass(void *env, void *obj);
 static void *dispatch_object(void *recv, const FakeID *id, va_list va) {
+  if (!strcmp(id->cls, "android/os/Handler") && !strcmp(id->name, "obtainMessage"))
+    return handler_obtain_message(recv, id, va);
   jni_approx_arm();
   log_app_upcall(id);
   if (recv && nx_tag_of(recv) == TAG_ID && !strcmp(id->name, "getDeclaringClass"))
@@ -1844,6 +1938,9 @@ static float dispatch_float(void *recv, const FakeID *id, va_list va) {
   return act_float(id, va);
 }
 static void dispatch_void(void *recv, const FakeID *id, va_list va) {
+  if (!strcmp(id->cls, "android/os/Message") && !strcmp(id->name, "sendToTarget")) {
+    post_message(recv); return;
+  }
   if (nx_video_java_void(recv, id->name, va)) return;
   jni_approx_arm();
   log_app_upcall(id);
@@ -1874,6 +1971,8 @@ static void *j_FindClass(void *env, const char *name) {
 }
 static void *j_GetObjectClass(void *env, void *obj) {
   (void)env;
+  if (handler_data(obj, "android/os/Handler")) return intern_class("android/os/Handler");
+  if (handler_data(obj, "android/os/Message")) return intern_class("android/os/Message");
   const char *video_class = nx_video_java_class(obj);
   if (video_class) return intern_class(video_class);
   if (obj && nx_tag_of(obj) == BITMAP_TAG) return intern_class("android/graphics/Bitmap");
@@ -1898,8 +1997,20 @@ static void *j_GetFieldID(void *env, void *cls, const char *name, const char *si
  * under "" (corrupted Screenmanager resolution prefs -> bad resolution ->
  * crash). Decode the byte array (UTF-8) into a real FakeString. Other ctors are
  * unaffected (still a labelled object). */
-static void *new_object_dispatch(void *cls, void *mid, void *first_arg) {
+static int handler_second_arg(void *cls, void *mid) {
+  FakeID *id = mid;
+  return !strcmp(class_name_of(cls), "android/os/Handler") && id &&
+         strstr(id->sig, "(Landroid/os/Looper;Landroid/os/Handler$Callback;") == id->sig;
+}
+
+static void *new_object_dispatch(void *cls, void *mid, void *first_arg, void *second_arg) {
   const char *cn = class_name_of(cls);
+  if (cn && !strcmp(cn, "android/os/Handler")) {
+    FakeID *id = mid;
+    void *callback = handler_second_arg(cls, mid) ? second_arg :
+      id && strstr(id->sig, "(Landroid/os/Handler$Callback;") == id->sig ? first_arg : NULL;
+    return handler_new(cn, callback);
+  }
   if (cn && (!strcmp(cn,"android/graphics/SurfaceTexture") || !strcmp(cn,"android/view/Surface"))) {
     void *obj = nx_video_java_new(cn, first_arg);
     if (obj) reg_local(obj);
@@ -1919,16 +2030,23 @@ static void *new_object_dispatch(void *cls, void *mid, void *first_arg) {
 
 static void *j_NewObject(void *env, void *cls, void *mid, ...) {
   (void)env;
-  va_list va; va_start(va, mid); void *a0 = va_arg(va, void *); va_end(va);
-  return new_object_dispatch(cls, mid, a0);
+  FakeID *id = mid;
+  va_list va; va_start(va, mid);
+  void *a0 = id && id->sig[1] != ')' ? va_arg(va, void *) : NULL;
+  void *a1 = handler_second_arg(cls, mid) ? va_arg(va, void *) : NULL;
+  va_end(va);
+  return new_object_dispatch(cls, mid, a0, a1);
 }
 static void *j_NewObjectV(void *env, void *cls, void *mid, va_list va) {
-  (void)env; void *a0 = va_arg(va, void *);
-  return new_object_dispatch(cls, mid, a0);
+  (void)env; FakeID *id = mid;
+  void *a0 = id && id->sig[1] != ')' ? va_arg(va, void *) : NULL;
+  void *a1 = handler_second_arg(cls, mid) ? va_arg(va, void *) : NULL;
+  return new_object_dispatch(cls, mid, a0, a1);
 }
 
 static void *j_NewGlobalRef(void *env, void *obj) {
   (void)env;
+  if (queued_message_retain(obj)) return obj;
   if (nx_video_java_class(obj)) { nx_video_java_retain(obj); return obj; }
   mutexLock(&locals_lock);
   for (int i = locals_top - 1; i >= 0; i--)
@@ -1940,6 +2058,7 @@ static void j_DeleteGlobalRef(void *env, void *obj) { (void)env; free_ref(obj); 
 static void j_DeleteLocalRef(void *env, void *obj) { (void)env; delete_local(obj); }
 static void *j_NewLocalRef(void *env, void *obj) {
   (void)env;
+  if (queued_message_retain(obj)) return reg_local(obj);
   if (nx_video_java_class(obj)) { nx_video_java_retain(obj); reg_local(obj); }
   return obj;
 }
@@ -2191,7 +2310,8 @@ static void  j_CallVoidMethodA   (void *e, void *r, FakeID *id, const void *a){
   JVA_N(); JVA_DISPATCH((void), j_CallVoidMethod, e, r, id);
 }
 static void *j_NewObjectA        (void *e, void *cls, void *mid, const void *a){ (void)e;
-  return new_object_dispatch(cls, mid, a ? ((void *const *)a)[0] : NULL); }
+  return new_object_dispatch(cls, mid, a ? ((void *const *)a)[0] : NULL,
+                            a && handler_second_arg(cls, mid) ? ((void *const *)a)[1] : NULL); }
 #define j_CallStaticObjectMethodA  j_CallObjectMethodA
 #define j_CallStaticBooleanMethodA j_CallBooleanMethodA
 #define j_CallStaticIntMethodA     j_CallIntMethodA
@@ -2372,7 +2492,7 @@ static void *j_NewObjectArray(void *env, int len, void *cls, void *init) {
   a->len = len;
   for (int i = 0; i < len; i++) {
     a->items[i] = init;
-    if (nx_video_java_class(init)) nx_video_java_retain(init);
+    if (!queued_message_retain(init) && nx_video_java_class(init)) nx_video_java_retain(init);
   }
   a->tag = TAG_OBJARR;           /* last: never publish a half-built array */
   return reg_local(a);
@@ -2436,6 +2556,7 @@ static void *j_GetObjectArrayElement(void *env, void *arr, int i) {
   void *v = it[i];
   /* Do not hand poison back AS a jobject -- the caller will dereference it. */
   if (v && (((uintptr_t)v & 3u) || (uintptr_t)v < 0x1000u)) return NULL;
+  if (queued_message_retain(v)) return reg_local(v);
   if (nx_video_java_class(v)) { nx_video_java_retain(v); return reg_local(v); }
   return v;
 }
@@ -2446,9 +2567,9 @@ static void j_SetObjectArrayElement(void *env, void *arr, int i, void *val) {
    * owns that memory rather than just returning a bad value. */
   void **it = objarr_items(arr, i);
   if (it) {
-    if (nx_video_java_class(val)) nx_video_java_retain(val);
+    if (!queued_message_retain(val) && nx_video_java_class(val)) nx_video_java_retain(val);
     void *old = it[i]; it[i] = val;
-    if (nx_video_java_class(old)) nx_video_java_release(old);
+    if (!queued_message_release(old) && nx_video_java_class(old)) nx_video_java_release(old);
   }
 }
 
@@ -2659,7 +2780,6 @@ static juint field_int(const FakeID *id) {
   /* Phigros: NativeAudio$DeviceAudioInformation. After the write override so a
    * Set*Field still wins, before the generic table. */
   { uint64_t pv; if (phigros_field_int(id, &pv)) return (juint)pv; }
-  if (!strcmp(n, "what") && name_has(c, "Message")) return (juint)g_msg_what;
   if (!strcmp(n, "versionCode")) return APP_VERSION_CODE;
   // UnityPlayer integer statics
   if (name_has(c, "unity3d/player/UnityPlayer")) {
@@ -2726,6 +2846,8 @@ static void *j_GetObjectField(void *env, void *obj, void *fid) {
   return field_object((const FakeID *)fid); }
 static juint j_GetIntField(void *env, void *obj, void *fid) {
   (void)env; (void)obj; if (!fid) return 0;
+  int *word = message_word(obj, fid);
+  if (word) return (juint)*word;
   log_field_read((const FakeID *)fid, 'I');
   return field_int((const FakeID *)fid); }
 static juint j_GetLongField(void *env, void *obj, void *fid) {
@@ -2746,6 +2868,8 @@ static void j_SetWordField(void *env, void *obj, void *fid, uint64_t v) {
   (void)env; (void)obj;
   const int sl = field_slot(fid);
   if (sl < 0) { debugPrintf("[jni] Set*Field on a foreign fieldID %p -- dropped\n", fid); return; }
+  int *word = message_word(obj, fid);
+  if (word) { *word = (int)v; return; }
   g_field_w[sl] = v; g_field_kind[sl] = FLD_WORD;
 }
 static void j_SetObjectField(void *env, void *obj, void *fid, void *v) {

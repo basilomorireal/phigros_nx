@@ -243,12 +243,14 @@ static void nx_install_bundle_options_diagnostic(void) {
 }
 __attribute__((used, noinline))
 static int nx_log_video_probe_result(int result) {
+  if (result & 1) diag_video_setup(1);
   debugLogNote("[video] Unity preparation probe returned %d\n", result);
   return result;
 }
 
 __attribute__((used, noinline))
 static int nx_log_video_open_result(int result, void *player) {
+  diag_video_setup(0);
   debugLogNote("[video] Unity playback setup returned %d player=%p\n", result, player);
   return result;
 }

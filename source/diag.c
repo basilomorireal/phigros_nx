@@ -39,6 +39,7 @@ typedef struct {
   volatile uint64_t     wakes_total;
   volatile uint64_t     futex_spins;
   volatile uint64_t     last_active;    /* tick of last beacon activity           */
+  uint64_t              video_setup_since; /* atomic, independent of frame progress */
 } DiagThread;
 
 static DiagThread       g_threads[DIAG_MAX_THREADS];
@@ -377,20 +378,33 @@ void diag_dump_thread(Handle h, const char *label) {
   g_dump_len = 0; g_dump_buf[0] = 0;
 }
 
-static void snapshot_thread(DiagThread *t) {
+void diag_video_setup(int active) {
+  DiagThread *t = diag_self();
+  if (t) __atomic_store_n(&t->video_setup_since, active ? now_tick() : 0, __ATOMIC_RELEASE);
+}
+
+static int video_setup_stalled(DiagThread *t, uint64_t now) {
+  uint64_t since = __atomic_load_n(&t->video_setup_since, __ATOMIC_ACQUIRE);
+  return since && now >= since && tick_to_ns(now - since) >= DIAG_STALL_NS &&
+         __atomic_compare_exchange_n(&t->video_setup_since, &since, 0, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
+static void snapshot_thread(DiagThread *t, int force_note) {
   if (!t->handle || t->handle == threadGetCurHandle()) return;
   /* Only the main render/UI thread and the async loaders matter for the swap/load
    * hang; the ~30 idle Job.Worker/GC threads just slow the dump so it can't re-fire
    * on the real wedge. Skip their context entirely (they're in the summary table). */
   int want = (strstr(t->name, "Main") || strstr(t->name, "Preload") ||
               strstr(t->name, "AsyncRead") || t->is_main_engine);
-  if (!want) return;
+  if (!want && !force_note) return;
   ThreadContext ctx;
   Result pr = svcSetThreadActivity(t->handle, ThreadActivity_Paused);
   Result gr = R_SUCCEEDED(pr) ? svcGetThreadContext3(&ctx, t->handle) : pr;
   if (R_FAILED(gr)) {
     if (R_SUCCEEDED(pr)) svcSetThreadActivity(t->handle, ThreadActivity_Runnable);
-    debugPrintf("[wd]   %-16s (snapshot failed rc=0x%x)\n", t->name, gr);
+    if (force_note) debugLogNote("[wd]   %-16s (snapshot failed rc=0x%x)\n", t->name, gr);
+    else debugPrintf("[wd]   %-16s (snapshot failed rc=0x%x)\n", t->name, gr);
     return;
   }
   /* Collect while PAUSED (consistent stack), but into the buffer only -- no
@@ -400,7 +414,11 @@ static void snapshot_thread(DiagThread *t) {
   dump_thread_context(t->name[0] ? t->name : "?", &ctx);
   g_scan_stack = 0;
   if (R_SUCCEEDED(pr)) svcSetThreadActivity(t->handle, ThreadActivity_Runnable);
-  debugPrintf("%s", g_dump_buf);
+  if (force_note) {
+    /* debugLogNote caps each write; retain the entire resumed-thread snapshot. */
+    for (size_t offset = 0; offset < g_dump_len; offset += 400)
+      debugLogNote("%.*s", 400, g_dump_buf + offset);
+  } else debugPrintf("%s", g_dump_buf);
 }
 
 static void dump_threads(int episode, uint64_t now) {
@@ -456,7 +474,7 @@ static void dump_threads(int episode, uint64_t now) {
   /* native backtrace: where each thread is wedged inside libunity/il2cpp/NRO */
   debugPrintf("[wd] --- thread CPU contexts (frame-pointer backtrace) ---\n");
   for (int i = 0; i < DIAG_MAX_THREADS; i++) {
-    if (g_threads[i].in_use) snapshot_thread(&g_threads[i]);
+    if (g_threads[i].in_use) snapshot_thread(&g_threads[i], 0);
   }
   debugPrintf("\n");
   debugLogFlush();   /* a hang produces no more log lines -- flush now or
@@ -478,6 +496,14 @@ static void watchdog_main(void *unused) {
      * else here: the rest of the tick may take locks. */
     nx_gc_stopworld_watchdog();
     uint64_t now = now_tick();
+    for (int i = 0; i < DIAG_MAX_THREADS; i++) {
+      DiagThread *t = &g_threads[i];
+      if (t->in_use && video_setup_stalled(t, now)) {
+        debugLogNote("[video] playback setup exceeded 6s: worker=%s tid=%llu\n",
+                     t->name, (unsigned long long)t->tid);
+        snapshot_thread(t, 1);
+      }
+    }
     uint64_t idle = now - g_last_progress;
     /* A present blocked inside eglSwapBuffers is the render thread stuck in
      * mesa; it may not trip the frame-stall promptly. Catch it fast: if a

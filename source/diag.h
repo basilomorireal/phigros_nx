@@ -64,6 +64,9 @@ void nx_gc_stopworld_watchdog(void);
  * `frame` is the current frame index (recorded for the dump header). */
 void diag_frame(int frame);
 
+/* Bracket post-probe setup on its worker; capture once if it takes over 6s. */
+void diag_video_setup(int active);
+
 /* Spawn the watchdog. Idempotent. Call once after boot, before the loop. */
 void diag_watchdog_start(void);
 

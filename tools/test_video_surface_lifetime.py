@@ -81,6 +81,8 @@ static void *reg_local(void *p) { return p; }
 static void **objarr_items(void *p,int i) {
  FakeObjArray*a=p;return a&&a->tag==TAG_OBJARR&&i>=0&&i<a->len?a->items:NULL;
 }
+static int queued_message_retain(void *p){(void)p;return 0;}
+static int queued_message_release(void *p){(void)p;return 0;}
 ''' + arrays + free_array + r'''
 static Result condvarWaitTimeout(CondVar*c,Mutex*m,uint64_t ns){
  (void)c;(void)m;(void)ns;waits++;
