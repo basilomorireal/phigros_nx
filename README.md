@@ -8,11 +8,11 @@ Based on [6eone6/phigros_nx_cn](https://github.com/6eone6/phigros_nx_cn), which 
 
 ## Status
 
-**Video development branch:** `4.1.0.1-video1` adds an experimental H.264/AAC playback adapter. It has not been validated on Switch hardware. See [video development and test instructions](docs/video-playback.md) and [third-party licensing](THIRD_PARTY.md) before building or distributing it.
+**Current version:** `4.1.0.1-video14` (merged to `main`) adds an H.264/AAC playback adapter with fixed JNI `Handler` `Message` ownership and end-of-stream handling. See [video development and test instructions](docs/video-playback.md) and [third-party licensing](THIRD_PARTY.md) before building or distributing it.
 
-The baseline is **4.1.0.1-stab2**, previously distributed for testing as **crash-test 2**. The tester reports working pack cards, resolved menu lag, and no crash during their latest test. This remains an experimental community port.
+On Nintendo Switch hardware, **Igallta** cutscenes (picture, audio, touch, and return to gameplay across two runs) and **Rrhar'il** (Chapter 7 unlock cutscene and transition to gameplay) are verified working with no crashes. **Distorted Fate** (Chapter 8) and other cutscenes remain untested. The prior **4.1.0.1-stab2** baseline verified working pack cards and resolved menu lag. This remains an experimental community port.
 
-The development machine passes the Switch cross-build, binary verification, and 13 host tests. Broader hardware compatibility, extended-session reliability, and sleep/resume remain unverified. Story CG / Unity VideoPlayer is unsupported. An encrypted Chapter 9 bundle has produced a PKCS7 padding error; related content is not validated.
+The development machine passes the Switch cross-build and 24 host tests. Broader hardware compatibility, extended-session reliability, and sleep/resume remain unverified. An encrypted Chapter 9 bundle has produced a PKCS7 padding error; related content is not validated.
 
 ## Prepare game files
 
@@ -52,7 +52,7 @@ For Windows MSYS2 projects in a path containing spaces:
 make -j2 'CURDIR=$(shell cygpath -ams .)'
 ```
 
-Output: `phigros_nx.nro`. This development branch builds `4.1.0.1-video1`; the previously tested baseline is `4.1.0.1-stab2`.
+Output: `phigros_nx.nro` (`4.1.0.1-video14`).
 
 ## Install and run
 
