@@ -1,62 +1,27 @@
-# Phigros NX Global
+﻿# Phigros NX Global
 
-Unofficial Nintendo Switch homebrew compatibility layer / loader for **Phigros Global 4.1.0.1, Android ARM64 (version code 162)**.
+Play **Phigros Global 4.1.0.1** on Nintendo Switch with this unofficial homebrew port.
 
-**Want to play?** Follow the [step-by-step installation instructions](INSTRUCTIONS.md) to extract your game files and install the port on your Switch.
+This release includes H.264/AAC cutscene playback and a choice of builds with debug logging enabled or disabled. Supply the game files from your own legally obtained copy of **Phigros Global 4.1.0.1, Android ARM64 (version code 162)**.
 
-Based on [6eone6/phigros_nx_cn](https://github.com/6eone6/phigros_nx_cn), which continues [ChanseyIsTheBest/phigros_nx](https://github.com/ChanseyIsTheBest/phigros_nx). This project is not affiliated with or endorsed by Pigeon Games.
+[Download the release](https://github.com/basilomorireal/phigros_nx/releases) · [Installation guide](INSTRUCTIONS.md)
 
-## Status
+## Choose your download
 
-**Current version:** `4.1.0.1-video14` (merged to `main`) adds an H.264/AAC playback adapter with fixed JNI `Handler` `Message` ownership and end-of-stream handling. See [video development and test instructions](docs/video-playback.md) and [third-party licensing](THIRD_PARTY.md) before building or distributing it.
+The release provides two NROs based on `4.1.0.1-video14`.
 
-On Nintendo Switch hardware, **Igallta** cutscenes (picture, audio, touch, and return to gameplay across two runs) and **Rrhar'il** (Chapter 7 unlock cutscene and transition to gameplay) are verified working with no crashes. **Distorted Fate** (Chapter 8) and other cutscenes remain untested. The prior **4.1.0.1-stab2** baseline verified working pack cards and resolved menu lag. This remains an experimental community port.
+| Download | Use |
+| --- | --- |
+| `phigros_nx-debug-off.nro` | Everyday play. Disables all `debug.log` output, including crash logs. |
+| `phigros_nx-debug-on.nro` | Troubleshooting. Keeps video14's important-event, video diagnostic, and crash logging. Routine verbose logging remains disabled. |
 
-The development machine passes the Switch cross-build and 24 host tests. Broader hardware compatibility, extended-session reliability, and sleep/resume remain unverified. An encrypted Chapter 9 bundle has produced a PKCS7 padding error; related content is not validated.
+Rename your chosen download to **`phigros_nx.nro`** before installing it. Both builds use the same game files and preferences. You can switch builds by replacing the NRO.
 
-## Prepare game files
+Disabling logging removes its SD-card writes. Improvements to menu smoothness or touch responsiveness have not yet been measured on hardware.
 
-**No APK/XAPK, game libraries, music, artwork, charts, or saves are included.** Supply files from your own legally obtained copy. Only the exact supported global distribution is accepted; other versions, CN files, and modified libraries fail fingerprint checks.
+## Install and play
 
-Open the XAPK as a ZIP archive and extract these four APKs into one directory:
-
-- `com.PigeonGames.Phigros.apk`
-- `config.arm64_v8a.apk`
-- `UnityDataAssetPack.apk`
-- `UnityStreamingAssetsPack.apk`
-
-With Python 3.11 or later, prepare a **new** output directory:
-
-```bash
-python tools/stage_global_4_1_0_1.py "Phigros APK/extracted-4.1.0.1" "Phigros APK/staged-global-4.1.0.1"
-python tools/verify_global_4_1_0_1.py "Phigros APK/staged-global-4.1.0.1"
-```
-
-The staging tool extracts and merges assets, joins Unity `.splitN` files numerically, and checks library/metadata fingerprints. Do not manually copy only the asset folders. It never overwrites an existing output directory. A failed run can leave a partial directory; use a fresh destination for a retry. Keep the original archives.
-
-Game files belong outside version control; the example `Phigros APK/` directory is ignored.
-
-## Build
-
-Requirements: devkitPro, devkitA64, libnx, and the Switch SDL2, Mesa, libdrm_nouveau, libpng, and zlib packages. This video development branch additionally requires `switch-ffmpeg` and its dependencies. The tested toolchain uses devkitA64 r30 and libnx 4.12.0. Configure `DEVKITPRO` for your installation.
-
-From a devkitPro shell:
-
-```bash
-make -j2
-```
-
-For Windows MSYS2 projects in a path containing spaces:
-
-```bash
-make -j2 'CURDIR=$(shell cygpath -ams .)'
-```
-
-Output: `phigros_nx.nro` (`4.1.0.1-video14`).
-
-## Install and run
-
-Add the built NRO to the staged directory, then copy that directory to the SD card:
+Follow the [installation guide](INSTRUCTIONS.md) to prepare and verify the game files, then copy the prepared directory and your chosen NRO to your SD card.
 
 ```text
 sdmc:/switch/phigros-global/
@@ -68,23 +33,66 @@ sdmc:/switch/phigros-global/
   assets/
 ```
 
-Launch using **title override** for full application memory. The first launch may take longer while the loader builds `assets.nxpack`; successful conversion can replace loose assets with the pack.
+Launch through hbmenu using **title override** for full application memory. The first launch can take longer while the loader creates `assets.nxpack`. Allow conversion to finish.
 
-Back up `prefs.kv` before updates or save migration. For an NRO-only update using the same game distribution, retain the existing asset pack and preferences. Compatibility with older saves is not generally guaranteed.
+For an update from the same supported game distribution, back up `prefs.kv`, replace the NRO, and keep your existing assets or asset pack and preferences.
 
-Routine logging and periodic thread snapshots are disabled. Important events and crashes can still write `debug.log` in the game directory. Include the version, reproduction steps, and log in problem reports; do not upload saves or game files.
+**No APK/XAPK, game libraries, music, artwork, charts, or saves are included.** Other game versions, CN distributions, and modified libraries fail fingerprint checks.
 
-## Development checks
+## Compatibility
+
+The video14 baseline has been tested on Nintendo Switch hardware.
+
+- Gameplay and pack cards have been reported working.
+- Igallta cutscenes played with picture, audio, touch, and return to gameplay across two runs.
+- Rrhar'il's Chapter 7 unlock cutscene and transition to gameplay were confirmed working.
+
+Distorted Fate and other cutscene sequences remain untested. Encrypted Chapter 9 bundle loading has produced a PKCS7 padding error and remains unvalidated. Broader hardware compatibility, long sessions, and sleep/resume also need testing.
+
+The two logging variants have passed cross-build and binary checks. Hardware comparison of these variants is pending. Menu lag and possible touch responsiveness issues are under investigation.
+
+## Report a problem
+
+Use the **Debug ON** build to reproduce the issue and collect `debug.log` from the game directory. Include your build choice, Switch setup, and reproduction steps. Debug OFF cannot produce a log, even after a crash.
+
+Do not upload saves or game files. Back up `prefs.kv` before troubleshooting or migrating saves.
+
+## Build from source
+
+Install devkitPro, devkitA64, libnx, and the Switch SDL2, Mesa, libdrm_nouveau, libpng, zlib, and FFmpeg packages with their dependencies. The tested toolchain uses devkitA64 r30 and libnx 4.12.0. Configure `DEVKITPRO` for your installation.
+
+In `source/config.h`, set `DEBUG_LOG` to `1` for Debug ON or `0` for Debug OFF. Clean between variants so all objects use the selected setting.
+
+From a devkitPro shell, run these commands separately.
+
+```bash
+make clean
+make -j2
+```
+
+For Windows MSYS2 projects in a path containing spaces, use this build command after cleaning.
+
+```bash
+make -j2 'CURDIR=$(shell cygpath -ams .)'
+```
+
+The output is `phigros_nx.nro`, with internal version `4.1.0.1-video14`. The default source configuration builds Debug ON.
+
+## Development
+
+The video14 baseline passed 24 host tests. Run the checks with the supported staged game files.
 
 ```bash
 python -m unittest discover -s tools -p 'test_*.py'
 python tools/verify_global_4_1_0_1.py "Phigros APK/staged-global-4.1.0.1"
 ```
 
-Native host regression tests use an existing MSVC installation and skip on machines without it. The video branch adds checks for bounded media reads, decoder queues, surface ownership and deferred frame notifications. See the [porting notes](docs/global-4.1.0.1-porting.md) for implementation details and validation limits. Internal offsets must not be reused with another game build.
+Native host tests require MSVC and skip where it is unavailable. See the [porting notes](docs/global-4.1.0.1-porting.md) and [video implementation notes](docs/video-playback.md) for technical background. Internal offsets are specific to the supported game build.
 
 ## Credits and license
 
-Thanks to 6eone6, ChanseyIsTheBest, and the upstream loader contributors: Andy Nguyen, fgsfds, TheOfficialFloW, the PvZ Fusion NX contributors, and the Zookeeper DX / Very Little Nightmares ports. Existing copyright notices are retained.
+Based on [6eone6/phigros_nx_cn](https://github.com/6eone6/phigros_nx_cn), which continues [ChanseyIsTheBest/phigros_nx](https://github.com/ChanseyIsTheBest/phigros_nx).
 
-Loader source uses the [MIT license](LICENSE). Phigros and its game content remain the property of their respective rights holders; this license does not grant redistribution rights to those files.
+Thanks to 6eone6, ChanseyIsTheBest, and the upstream loader contributors, including Andy Nguyen, fgsfds, TheOfficialFloW, the PvZ Fusion NX contributors, and the Zookeeper DX / Very Little Nightmares ports. Existing copyright notices are retained.
+
+Loader source uses the [MIT license](LICENSE). See [third-party licensing](THIRD_PARTY.md) before building or distributing binaries. Phigros and its game content remain the property of their respective rights holders. This project is not affiliated with or endorsed by Pigeon Games, and its license does not grant redistribution rights to game files.

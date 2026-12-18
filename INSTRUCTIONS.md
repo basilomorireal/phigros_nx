@@ -13,7 +13,7 @@ Only the exact supported distribution is accepted. Other versions, CN files, and
 
 ## 1. Download the loader and tools
 
-Download `phigros_nx.nro` from this fork's **Releases** page.
+Download either `phigros_nx-debug-off.nro` for everyday play or `phigros_nx-debug-on.nro` for troubleshooting from this fork's **Releases** page. Rename the chosen file to `phigros_nx.nro`. Debug OFF disables all file logging, including crash logs. Debug ON retains video14's diagnostic logging.
 
 On the repository's main page, select **Code → Download ZIP**, then extract the downloaded ZIP. The extracted repository contains the `tools` folder. Use the tools from the same release tag when available.
 
@@ -101,6 +101,6 @@ Launch **Phigros**. The first launch can take longer while the loader creates `a
 
 Back up `prefs.kv` before updating. For an NRO-only update supporting the same game distribution, replace `phigros_nx.nro` and retain your existing assets/asset pack and preferences. Compatibility with older saves is not generally guaranteed.
 
-If preparation fails, check the four APK filenames and supported game version. If the game fails to launch, confirm verification passed, all four libraries are beside the NRO, and you used title override. Important events and crashes may write `debug.log` in the game directory. Include the loader version, reproduction steps, and log when reporting a problem; do not upload game files or saves.
+If preparation fails, check the four APK filenames and supported game version. If the game fails to launch, confirm verification passed, all four libraries are beside the NRO, and you used title override. With Debug ON, important events and crashes may write `debug.log` in the game directory. Debug OFF produces no log. Include the loader version, reproduction steps, and log when reporting a problem; do not upload game files or saves.
 
-This is an experimental port. Story videos are unsupported, encrypted Chapter 9 content remains unvalidated, and extended-session and sleep/resume reliability have not been established. See [README.md](README.md) for the current status and credits.
+Igallta and Rrhar'il cutscene sequences have been verified on the video14 baseline. Other cutscenes and encrypted Chapter 9 content remain unvalidated. Extended-session and sleep/resume reliability have not been established. See [README.md](README.md) for the current status and credits.
